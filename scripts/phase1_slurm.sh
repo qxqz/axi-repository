@@ -6,7 +6,7 @@
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u2
-#SBATCH -t 2-0
+#SBATCH -t 0-2:00:00
 #SBATCH -o logs/%A-phase1-descriptions.out
 
 echo "======== Phase 1: Generate Descriptions ========"
