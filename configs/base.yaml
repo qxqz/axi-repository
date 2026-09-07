@@ -1,0 +1,23 @@
+# 202609 프로젝트 기본 설정
+
+dataset:
+  root: /data/cyclamen/repos/blackbox-analysis/data/095.교통사고_영상_데이터/01.데이터
+  split: Training
+  exclude_list: /data/cyclamen/repos/car-accident-analysis/config/exclude_samples.json
+
+config_refs:
+  mapping: /data/cyclamen/repos/car-accident-analysis/config/mapping.json
+  hierarchy: /data/cyclamen/repos/car-accident-analysis/config/hierarchy.json
+  question_map: /data/cyclamen/repos/car-accident-analysis/config/question_map.json
+
+output:
+  local: /local_datasets/cyclamen/202609
+  backup: /data/cyclamen/repos/202609/outputs
+
+slurm:
+  partition: batch_ugrad_advisor_x
+  node: moana-u2
+  conda_env: axi
+  gpu: 1
+  cpus_per_gpu: 8
+  mem_per_gpu: 29G
