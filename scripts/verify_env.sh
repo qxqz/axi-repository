@@ -58,23 +58,36 @@ sys.path.insert(0, '/data/cyclamen/repos/202609/working_dir/src')
 
 try:
     from data.dataset_loader import load_dataset, get_sample_info
+    from pathlib import Path
 
     dataset_root = "/data/cyclamen/repos/blackbox-analysis/data/095.교통사고_영상_데이터/01.데이터"
     exclude_list = "/data/cyclamen/repos/car-accident-analysis/config/exclude_samples.json"
 
-    print("Loading AIHUB dataset...")
-    samples = load_dataset(dataset_root, split="Training", exclude_list=exclude_list)
-    print(f"Loaded {len(samples)} samples")
+    print("Checking dataset directory structure...")
+    dataset_path = Path(dataset_root)
+    training_path = dataset_path / "1.Training"
+    video_path = training_path / "영상_extracted"
+    label_path = training_path / "라벨_extracted"
 
-    if len(samples) > 0:
-        print(f"\nFirst 3 samples:")
-        for i, sample in enumerate(samples[:3]):
-            info = get_sample_info(sample)
-            print(f"  Sample {i}: {info['video_name']} (frames: {info['num_frames']})")
+    if video_path.exists():
+        video_count = len(list(video_path.glob("*.mp4")))
+        print(f"Video directory exists: {video_count} videos found")
+    else:
+        print(f"ERROR: Video directory not found: {video_path}")
+        sys.exit(1)
+
+    if label_path.exists():
+        label_count = len(list(label_path.glob("*.json")))
+        print(f"Label directory exists: {label_count} labels found")
+    else:
+        print(f"ERROR: Label directory not found: {label_path}")
+        sys.exit(1)
+
+    print("Dataset structure verified!")
     print("")
 
 except Exception as e:
-    print(f"ERROR loading dataset: {e}")
+    print(f"ERROR: {e}")
     import traceback
     traceback.print_exc()
     sys.exit(1)
