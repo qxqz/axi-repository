@@ -3,13 +3,22 @@ from .description_generator import (
     DescriptionDatasetBuilder,
     DescriptionSample
 )
+from .frame_extractor import (
+    encode_frame_base64,
+    extract_keyframes,
+    frames_to_base64,
+    get_video_info,
+)
+from .ifinder_extractor import iFinderExtractor
 from .llm_client import (
     ClaudeClient,
+    LLMConfig,
+    MockLLMClient,
     OpenAIClient,
     UniversalLLMClient,
-    MockLLMClient,
-    LLMConfig
 )
+from .qwen_vlm_client import QwenVLMClient
+from .type_mapper import AccidentTypeMapper, evaluate_predictions
 
 __all__ = [
     "AccidentDescriptionGenerator",
@@ -19,5 +28,13 @@ __all__ = [
     "OpenAIClient",
     "UniversalLLMClient",
     "MockLLMClient",
-    "LLMConfig"
+    "LLMConfig",
+    "QwenVLMClient",
+    "iFinderExtractor",
+    "AccidentTypeMapper",
+    "evaluate_predictions",
+    "extract_keyframes",
+    "encode_frame_base64",
+    "frames_to_base64",
+    "get_video_info",
 ]
