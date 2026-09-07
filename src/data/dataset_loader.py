@@ -66,10 +66,13 @@ def load_dataset(
 
     # 영상 파일 목록
     video_files = sorted(video_dir.glob("*.mp4"))
+    print(f"Found {len(video_files)} video files", flush=True)
 
     samples = []
 
-    for video_path in video_files:
+    for idx, video_path in enumerate(video_files):
+        if (idx + 1) % 1000 == 0:
+            print(f"  Processing {idx + 1}/{len(video_files)}...", flush=True)
         video_name = video_path.stem  # 확장자 제거
 
         # 제외 샘플 스킵

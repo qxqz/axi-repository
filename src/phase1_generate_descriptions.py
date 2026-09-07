@@ -67,12 +67,17 @@ def main():
 
     # 1. 데이터셋 로드
     print("\n[Step 1] AIHUB 데이터셋 로드 중...")
+    print(f"  경로: {dataset_config['root']}")
+    print(f"  분할: {dataset_config['split']}")
+    sys.stdout.flush()
+
     dataset = load_dataset(
         dataset_config["root"],
         split=dataset_config["split"],
         exclude_list=dataset_config.get("exclude_list")
     )
     print(f"  ✓ {len(dataset)} 샘플 로드 완료")
+    sys.stdout.flush()
 
     if args.sample_count:
         dataset = dataset[:args.sample_count]
@@ -82,9 +87,13 @@ def main():
     print("\n[Step 2] Description Generator 초기화 중...")
     mapping_path = config["config_refs"]["mapping"]
     hierarchy_path = config["config_refs"]["hierarchy"]
+    print(f"  Mapping: {mapping_path}")
+    print(f"  Hierarchy: {hierarchy_path}")
+    sys.stdout.flush()
 
     generator = AccidentDescriptionGenerator(mapping_path, hierarchy_path)
     print(f"  ✓ Generator 준비 완료")
+    sys.stdout.flush()
 
     # 3. LLM 클라이언트 초기화
     print("\n[Step 3] LLM 클라이언트 초기화 중...")
