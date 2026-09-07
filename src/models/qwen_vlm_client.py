@@ -41,16 +41,23 @@ class QwenVLMClient:
             )
 
         try:
-            self.processor = AutoProcessor.from_pretrained(model_name)
+            print("[VLM] AutoProcessor 로드 중...")
+            self.processor = AutoProcessor.from_pretrained(
+                model_name,
+                trust_remote_code=True,
+            )
+            print("[VLM] Qwen2VLForConditionalGeneration 모델 로드 중...")
             self.model = Qwen2VLForConditionalGeneration.from_pretrained(
                 model_name,
                 torch_dtype=torch.bfloat16,
                 attn_implementation="flash_attention_2",
                 device_map=device_map,
+                trust_remote_code=True,
             )
             self.device = (
                 "cuda" if torch.cuda.is_available() else "cpu"
             )
+            print(f"[VLM] 모델 로드 완료 (device: {self.device})")
         except Exception as e:
             raise RuntimeError(f"Qwen2.5-VL 모델 로드 실패: {str(e)}")
 
