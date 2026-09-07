@@ -54,7 +54,7 @@ if torch.cuda.is_available():
 print("")
 
 # 2. 데이터셋 로딩 확인
-sys.path.insert(0, '/data/cyclamen/repos/202609/src')
+sys.path.insert(0, '/data/cyclamen/repos/202609/working_dir/src')
 
 try:
     from data.dataset_loader import load_dataset, get_sample_info
