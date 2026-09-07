@@ -49,8 +49,9 @@ def load_dataset(
             exclude_data = json.load(f)
             excluded_videos = set(exclude_data.get("excluded_samples", []))
 
-    # 경로 구성
-    split_root = Path(data_root) / split
+    # 경로 구성 (split: "Training" → "1.Training", "Validation" → "2.Validation")
+    split_num = {"Training": "1.Training", "Validation": "2.Validation"}.get(split, split)
+    split_root = Path(data_root) / split_num
     video_dir = split_root / "영상_extracted"
     video_label_dir = split_root / "라벨_extracted"
     image_label_dir = split_root / "이미지라벨_extracted_correct"
