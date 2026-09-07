@@ -1,55 +1,77 @@
-"""
-Phase 1: Temperature Sampling으로 다양한 사고 설명문 생성
+"""Phase 1: Temperature Sampling으로 다양한 사고 설명문 생성.
 
 프로세스:
-1. AIHUB 데이터셋 로드
-2. 각 샘플의 (object, place, feature) 조합 추출
-3. LLM(Claude/OpenAI)로 reason/avoidance 설명문 생성 (여러 temperature)
-4. 생성된 설명문 저장
-5. 분류 LLM 파인튜닝용 데이터셋 구성
+    1. AIHUB 데이터셋 로드
+    2. 각 샘플의 (object, place, feature) 조합 추출
+    3. LLM(Claude/OpenAI)로 reason/avoidance 설명문 생성 (여러 temperature)
+    4. 생성된 설명문 저장
+    5. 분류 LLM 파인튜닝용 데이터셋 구성
 
 사용법:
-  python phase1_generate_descriptions.py \
-    --config configs/base.yaml \
-    --use-mock \  # 테스트용 (API 비용 없음)
-    --sample-count 100  # 샘플 개수 제한
+    python phase1_generate_descriptions.py \
+        --config configs/base.yaml \
+        --use-mock \
+        --sample-count 100
 """
 
+import argparse
+import json
 import os
 import sys
-import json
-import argparse
 from pathlib import Path
-from typing import List, Dict
+from typing import Dict, List
+
 import yaml
 
-# 로컬 모듈 임포트
 sys.path.insert(0, str(Path(__file__).parent))
 
-from data.dataset_loader import load_dataset, get_sample_info
+from data.dataset_loader import get_sample_info, load_dataset
 from models import (
     AccidentDescriptionGenerator,
     DescriptionDatasetBuilder,
+    LLMConfig,
     MockLLMClient,
     UniversalLLMClient,
-    LLMConfig
 )
 
 
 def load_config(config_path: str) -> dict:
-    """YAML 설정 파일 로드"""
-    with open(config_path, 'r', encoding='utf-8') as f:
+    """YAML 설정 파일 로드.
+
+    Args:
+        config_path: YAML 파일 경로.
+
+    Returns:
+        파싱된 설정 딕셔너리.
+    """
+    with open(config_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Phase 1: Temperature Sampling Description Generator")
-    parser.add_argument("--config", type=str, default="configs/base.yaml", help="설정 파일 경로")
-    parser.add_argument("--use-mock", action="store_true", help="모킹 LLM 사용 (테스트용)")
-    parser.add_argument("--llm-provider", type=str, default="claude", choices=["claude", "openai"],
-                        help="LLM 제공자")
-    parser.add_argument("--sample-count", type=int, default=None, help="처리할 샘플 개수 (테스트용)")
-    parser.add_argument("--output-dir", type=str, default=None, help="출력 디렉토리 (기본: outputs/)")
+def main() -> None:
+    """Phase 1 메인 실행 함수."""
+    parser = argparse.ArgumentParser(
+        description="Phase 1: Temperature Sampling Description Generator"
+    )
+    parser.add_argument(
+        "--config", type=str, default="configs/base.yaml", help="설정 파일 경로"
+    )
+    parser.add_argument(
+        "--use-mock", action="store_true", help="모킹 LLM 사용 (테스트용)"
+    )
+    parser.add_argument(
+        "--llm-provider",
+        type=str,
+        default="claude",
+        choices=["claude", "openai"],
+        help="LLM 제공자",
+    )
+    parser.add_argument(
+        "--sample-count", type=int, default=None, help="처리할 샘플 개수 (테스트용)"
+    )
+    parser.add_argument(
+        "--output-dir", type=str, default=None, help="출력 디렉토리 (기본: outputs/)"
+    )
 
     args = parser.parse_args()
 

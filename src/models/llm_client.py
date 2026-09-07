@@ -1,19 +1,19 @@
-"""
-LLM API 클라이언트 (Claude 또는 OpenAI)
+"""LLM API 클라이언트 (Claude 또는 OpenAI).
 
-Temperature sampling으로 다양한 description 생성
+Temperature sampling으로 다양한 description 생성.
 """
 
-import os
-from typing import Optional, List
-from dataclasses import dataclass
 import json
+import os
+from dataclasses import dataclass
+from typing import List, Optional
 
 
 @dataclass
 class LLMConfig:
-    """LLM 설정"""
-    provider: str  # "claude" 또는 "openai"
+    """LLM 설정."""
+
+    provider: str
     model: str
     api_key: Optional[str] = None
     max_retries: int = 3
@@ -21,13 +21,22 @@ class LLMConfig:
 
 
 class ClaudeClient:
-    """Claude API 클라이언트"""
+    """Claude API 클라이언트."""
 
-    def __init__(self, api_key: Optional[str] = None, model: str = "claude-3-5-sonnet-20241022"):
-        """
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: str = "claude-3-5-sonnet-20241022",
+    ) -> None:
+        """Claude 클라이언트 초기화.
+
         Args:
-            api_key: ANTHROPIC_API_KEY 환경변수에서 자동 로드
-            model: 사용할 Claude 모델
+            api_key: ANTHROPIC_API_KEY 환경변수에서 자동 로드.
+            model: 사용할 Claude 모델.
+
+        Raises:
+            ValueError: ANTHROPIC_API_KEY가 설정되지 않은 경우.
+            ImportError: anthropic 패키지가 설치되지 않은 경우.
         """
         self.api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         if not self.api_key:
@@ -46,19 +55,21 @@ class ClaudeClient:
         prompt: str,
         temperature: float = 0.7,
         max_tokens: int = 100,
-        system_message: Optional[str] = None
+        system_message: Optional[str] = None,
     ) -> str:
-        """
-        Claude로 텍스트 생성
+        """Claude로 텍스트 생성.
 
         Args:
-            prompt: 사용자 프롬프트
-            temperature: 0.0 ~ 2.0 (낮을수록 일관성, 높을수록 다양성)
-            max_tokens: 최대 생성 토큰 수
-            system_message: 시스템 메시지 (선택)
+            prompt: 사용자 프롬프트.
+            temperature: 0.0 ~ 2.0 (낮을수록 일관성, 높을수록 다양성).
+            max_tokens: 최대 생성 토큰 수.
+            system_message: 시스템 메시지 (선택).
 
         Returns:
-            생성된 텍스트
+            생성된 텍스트.
+
+        Raises:
+            RuntimeError: Claude API 호출 실패.
         """
         messages = [{"role": "user", "content": prompt}]
 

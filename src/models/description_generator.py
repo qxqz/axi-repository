@@ -1,40 +1,41 @@
 """
-Temperature Sampling을 이용한 사고 설명문 생성기
+Temperature Sampling을 이용한 사고 설명문 생성기.
 
 AIHUB 사고 유형별로 다양한 설명문을 생성하여
-분류 LLM의 오버피팅을 방지하는 데이터 증강 모듈
+분류 LLM의 오버피팅을 방지하는 데이터 증강 모듈.
 """
 
 import json
-from typing import Dict, List, Optional
 from dataclasses import dataclass
+from typing import Dict, List, Optional
 
 
 @dataclass
 class DescriptionSample:
-    """생성된 설명문 샘플"""
+    """생성된 설명문 샘플."""
+
     accident_type: int
     accident_type_text: str
-    description_type: str  # "reason" 또는 "avoidance"
+    description_type: str
     temperature: float
     text: str
 
 
 class AccidentDescriptionGenerator:
-    """
-    사고 유형별 설명문 생성기
+    """사고 유형별 설명문 생성기.
 
     사용 방법:
-    1. mapping.json과 hierarchy.json 로드
-    2. generate_for_type()으로 각 사고 유형별 다양한 설명문 생성
-    3. 생성된 설명문으로 분류 LLM 파인튜닝
+        1. mapping.json과 hierarchy.json 로드
+        2. generate_for_type()으로 각 사고 유형별 다양한 설명문 생성
+        3. 생성된 설명문으로 분류 LLM 파인튜닝
     """
 
-    def __init__(self, mapping_path: str, hierarchy_path: str):
-        """
+    def __init__(self, mapping_path: str, hierarchy_path: str) -> None:
+        """사고 유형 생성기 초기화.
+
         Args:
-            mapping_path: mapping.json (object, place, feature 코드 → 텍스트)
-            hierarchy_path: hierarchy.json (object+place+feature 유효성 검사)
+            mapping_path: mapping.json (object, place, feature 코드 → 텍스트).
+            hierarchy_path: hierarchy.json (object+place+feature 유효성 검사).
         """
         with open(mapping_path, 'r', encoding='utf-8') as f:
             self.mapping = json.load(f)
@@ -55,12 +56,22 @@ class AccidentDescriptionGenerator:
             int(k): v for k, v in self.mapping.get("object", {}).items()
         }
 
-    def _get_accident_type_description(self, object_id: int, place_id: int, feature_id: int) -> str:
-        """
-        object, place, feature 조합으로부터 사고 설명 생성
+    def _get_accident_type_description(
+        self, object_id: int, place_id: int, feature_id: int
+    ) -> str:
+        """object, place, feature 조합으로부터 사고 설명 생성.
 
-        예: object=0(차대차), place=1(사거리-신호등), feature=5(신호무시)
-        → "교차로에서 신호를 무시한 차대차 사고"
+        예:
+            object=0(차대차), place=1(사거리-신호등), feature=5(신호무시)
+            → "교차로에서 신호를 무시한 차대차 사고"
+
+        Args:
+            object_id: 사고 객체 코드.
+            place_id: 사고 장소 코드.
+            feature_id: 사고 특징 코드.
+
+        Returns:
+            생성된 사고 설명 문자열.
         """
         parts = []
 
