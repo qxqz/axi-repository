@@ -117,7 +117,7 @@ def main() -> None:
     # 3. iFinder 및 TypeMapper 초기화
     print("\n[Step 3] iFinder & TypeMapper 초기화 중...")
     mapping_path = config["config_refs"]["mapping"]
-    codebook_path = config["config_refs"].get("codebook", "")
+    hierarchy_path = config["config_refs"]["hierarchy"]
 
     extractor = iFinderExtractor(
         vlm_client=vlm_client,
@@ -127,10 +127,11 @@ def main() -> None:
     print(f"  ✓ iFinderExtractor 준비 완료")
 
     mapper = AccidentTypeMapper(
-        codebook_path=codebook_path,
+        mapping_path=mapping_path,
+        hierarchy_path=hierarchy_path,
         training_dataset=dataset,
     )
-    print(f"  ✓ AccidentTypeMapper 준비 완료 ({len(mapper.codebook)} 사고 유형)")
+    print(f"  ✓ AccidentTypeMapper 준비 완료 ({mapper.total_types} 사고 유형)")
     sys.stdout.flush()
 
     # 4. 구조화 JSON 추출 및 분류

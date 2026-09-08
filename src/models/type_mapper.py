@@ -1,277 +1,287 @@
 """구조화 JSON을 사고 유형 코드에 매핑하는 모듈.
 
-추출된 구조화 정보(vehicle direction, signal, speed 등)를
-codebook에 정의된 434개 사고 유형 코드에 매핑한다.
+hierarchy.json과 mapping.json을 기반으로 VLM이 추출한 구조화 정보를
+434개 사고 유형 코드(type int)에 매핑한다.
+
+매핑 흐름:
+    object_id(int) → mapping["object"] → 한국어 이름
+    place_id(int)  → mapping["place"]  → 한국어 이름
+    hierarchy[object명][place명] 탐색 → 모든 leaf node의 A/B 텍스트와
+    structured_info의 actor_a/b 행동 비교 → 유사도 최고 leaf 선택 → type(int) 반환
 """
 
 import json
 import logging
+from collections import defaultdict
 from typing import Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
 
 class AccidentTypeMapper:
-    """구조화 JSON → traffic_accident_type 코드 매핑.
+    """구조화 JSON → traffic_accident_type 코드(int) 매핑.
+
+    hierarchy.json의 모든 leaf node를 탐색하여
+    VLM 추출 actor_a/b 행동과 텍스트 유사도가 가장 높은 사고 유형을 반환한다.
 
     Attributes:
-        codebook: {코드: 텍스트 설명} 매핑.
-        code_to_features: {코드: (object, place, feature)} 분해.
-        training_codes: 훈련 데이터에 포함된 코드 세트.
+        mapping: {object/place/feature/a_progress/b_progress: {숫자: 한국어}} 딕셔너리.
+        hierarchy: {object명: {place명: {feature명: {leaf_key: {type, A, B, ...}}}}} 딕셔너리.
+        training_types: 훈련 데이터에 포함된 type 코드(int) 세트.
+        total_types: hierarchy에서 수집한 전체 type 수.
     """
 
     def __init__(
         self,
-        codebook_path: str,
-        training_dataset: Optional[List[dict]] = None,
+        mapping_path: str,
+        hierarchy_path: str,
+        training_dataset: Optional[list] = None,
     ) -> None:
         """AccidentTypeMapper를 초기화한다.
 
         Args:
-            codebook_path: codebook_final.json 파일 경로.
-            training_dataset: 훈련 샘플 리스트 (traffic_accident_type 필드 포함, 선택).
+            mapping_path: mapping.json 파일 경로.
+            hierarchy_path: hierarchy.json 파일 경로.
+            training_dataset: AccidentSample 객체 또는 dict 리스트 (선택).
         """
-        self.codebook = {}
-        self.code_to_features = {}
-        self.training_codes = set()
+        self.mapping: Dict = {}
+        self.hierarchy: Dict = {}
+        self.training_types: Set[int] = set()
+        self.total_types: int = 0
 
-        # codebook 로드
+        # mapping.json 로드
         try:
-            with open(codebook_path, "r", encoding="utf-8") as f:
-                self.codebook = json.load(f)
+            with open(mapping_path, "r", encoding="utf-8") as f:
+                self.mapping = json.load(f)
         except Exception as e:
-            logger.warning(f"codebook 로드 실패: {e}. 빈 codebook 사용.")
+            logger.error(f"mapping.json 로드 실패: {e}")
 
-        # 훈련 코드 파악 (AccidentSample 객체 또는 dict 모두 지원)
+        # hierarchy.json 로드
+        try:
+            with open(hierarchy_path, "r", encoding="utf-8") as f:
+                self.hierarchy = json.load(f)
+            # 전체 type 개수 집계
+            self.total_types = self._count_total_types()
+        except Exception as e:
+            logger.error(f"hierarchy.json 로드 실패: {e}")
+
+        # 훈련 데이터에 포함된 type 코드 파악
         if training_dataset:
             for sample in training_dataset:
-                if hasattr(sample, "video_label"):
-                    # AccidentSample 객체
-                    code = sample.video_label.get("video", {}).get(
-                        "traffic_accident_type"
-                    )
-                else:
-                    # dict
-                    code = sample.get("accident_type") or sample.get(
-                        "traffic_accident_type"
-                    )
-                if code:
-                    self.training_codes.add(str(code))
+                code = self._extract_gt_type(sample)
+                if code is not None:
+                    self.training_types.add(code)
+
+    def _count_total_types(self) -> int:
+        """hierarchy에서 고유 type 개수를 센다."""
+        types: Set[int] = set()
+        for obj in self.hierarchy.values():
+            for place in obj.values():
+                for feature in place.values():
+                    for leaf in feature.values():
+                        if isinstance(leaf, dict) and "type" in leaf:
+                            types.add(leaf["type"])
+        return len(types)
+
+    @staticmethod
+    def _extract_gt_type(sample) -> Optional[int]:
+        """AccidentSample 또는 dict에서 GT type 정수를 추출한다."""
+        if hasattr(sample, "video_label"):
+            val = sample.video_label.get("video", {}).get("traffic_accident_type")
+        else:
+            val = sample.get("traffic_accident_type") or sample.get("accident_type")
+        if val is not None:
+            try:
+                return int(val)
+            except (ValueError, TypeError):
+                return None
+        return None
 
     def map_to_code(
         self,
-        structured_info: dict,
+        structured_info: Optional[dict],
         object_id: int,
         place_id: int,
-    ) -> Tuple[Optional[str], float]:
-        """구조화 JSON → 가장 가까운 사고 유형 코드.
+    ) -> Tuple[Optional[int], float]:
+        """구조화 JSON → 가장 유사한 사고 유형 type(int).
 
         Args:
-            structured_info: iFinderExtractor에서 추출한 구조화 정보.
-            object_id: AIHUB 라벨의 accident_object 코드.
-            place_id: AIHUB 라벨의 accident_place 코드.
+            structured_info: iFinderExtractor가 추출한 dict.
+                             None이면 (None, 0.0) 반환.
+            object_id: AIHUB 라벨의 accident_object 숫자 코드.
+            place_id: AIHUB 라벨의 accident_place 숫자 코드.
 
         Returns:
-            (예측 코드, 신뢰도) 튜플. 예측 실패 시 (None, 0.0).
+            (predicted_type, confidence) 튜플.
+            예측 실패 시 (None, 0.0).
         """
         if not structured_info:
             return None, 0.0
 
-        # 구조화 정보에서 주요 특징 추출
-        features = self._extract_features(structured_info)
+        # 숫자 → 한국어 변환
+        object_name = self.mapping.get("object", {}).get(str(object_id))
+        place_name = self.mapping.get("place", {}).get(str(place_id))
 
-        # Codebook에서 매칭되는 코드 찾기
-        # 현재는 객체/장소/특징 조합으로 간단한 매칭 수행
-        # 향후 더 정교한 매칭 알고리즘 (CLIP similarity, LLM 기반) 추가 가능
-        best_code = self._find_matching_code(features, object_id, place_id)
-
-        if best_code:
-            confidence = self._compute_confidence(structured_info, best_code)
-            return best_code, confidence
-        else:
+        if not object_name or not place_name:
+            logger.debug(f"알 수 없는 object_id={object_id} 또는 place_id={place_id}")
             return None, 0.0
 
-    def _extract_features(self, structured_info: dict) -> Dict[str, str]:
-        """구조화 정보에서 주요 특징을 추출한다.
+        # hierarchy에서 해당 object/place 노드 접근
+        place_node = self.hierarchy.get(object_name, {}).get(place_name)
+        if not place_node:
+            logger.debug(f"hierarchy에 경로 없음: {object_name} > {place_name}")
+            return None, 0.0
+
+        # actor_a/b 행동 텍스트 추출
+        action_a = self._get_action_text(structured_info, "actor_a")
+        action_b = self._get_action_text(structured_info, "actor_b")
+
+        # 모든 leaf node 탐색 → 최고 유사도 선택
+        best_type: Optional[int] = None
+        best_score: float = -1.0
+
+        for feature_node in place_node.values():
+            if not isinstance(feature_node, dict):
+                continue
+            for leaf in feature_node.values():
+                if not isinstance(leaf, dict) or "type" not in leaf:
+                    continue
+                score = self._similarity_score(
+                    action_a, action_b,
+                    leaf.get("A", ""), leaf.get("B", ""),
+                )
+                if score > best_score:
+                    best_score = score
+                    best_type = leaf["type"]
+
+        if best_type is None:
+            return None, 0.0
+
+        # 신뢰도: 유사도 점수 + structured_info 완성도 반영
+        completeness = self._completeness(structured_info)
+        confidence = round(best_score * 0.7 + completeness * 0.3, 4)
+        return best_type, confidence
+
+    @staticmethod
+    def _get_action_text(structured_info: dict, actor_key: str) -> str:
+        """structured_info에서 actor의 행동 텍스트를 조합해 반환한다.
+
+        direction, signal, speed 등 모든 값을 이어붙여 비교 텍스트를 만든다.
 
         Args:
-            structured_info: {actor_a, actor_b, place} 키를 포함한 딕셔너리.
+            structured_info: VLM 추출 dict.
+            actor_key: "actor_a" 또는 "actor_b".
 
         Returns:
-            특징 딕셔너리 (signal, speed, direction 등).
+            행동 텍스트 (불명 필드 제외).
         """
-        features = {}
-
-        # actor_a 정보
-        actor_a = structured_info.get("actor_a", {})
-        if isinstance(actor_a, dict):
-            features["signal_a"] = actor_a.get("signal", "불명")
-            features["speed_a"] = actor_a.get("speed", "불명")
-            features["direction_a"] = actor_a.get("direction", "불명")
-
-        # actor_b 정보
-        actor_b = structured_info.get("actor_b", {})
-        if isinstance(actor_b, dict):
-            features["signal_b"] = actor_b.get("signal", "불명")
-            features["speed_b"] = actor_b.get("speed", "불명")
-            features["direction_b"] = actor_b.get("direction", "불명")
-
-        # 장소
-        place = structured_info.get("place", "불명")
-        features["place"] = place if isinstance(place, str) else "불명"
-
-        return features
-
-    def _find_matching_code(
-        self,
-        features: Dict[str, str],
-        object_id: int,
-        place_id: int,
-    ) -> Optional[str]:
-        """특징 및 메타데이터로부터 일치하는 사고 유형 코드를 찾는다.
-
-        현재는 간단한 패턴 매칭 사용.
-        향후 CLIP text similarity 또는 LLM 기반 매칭으로 개선 가능.
-
-        Args:
-            features: 추출된 특징.
-            object_id: 사고 객체 코드.
-            place_id: 사고 장소 코드.
-
-        Returns:
-            예측된 사고 유형 코드, 또는 None.
-        """
-        # Codebook에서 object_id, place_id와 일치하는 코드 찾기
-        # (codebook 구조에 따라 다르므로, 여기서는 모든 코드 반환)
-        matching_codes = [
-            code for code in self.codebook.keys()
-            if code  # 빈 코드 제외
+        actor = structured_info.get(actor_key, {})
+        if not isinstance(actor, dict):
+            return ""
+        parts = [
+            v for v in actor.values()
+            if isinstance(v, str) and v not in ("불명", "unknown", "")
         ]
+        return "".join(parts)
 
-        if not matching_codes:
-            return None
+    @staticmethod
+    def _similarity_score(
+        action_a: str, action_b: str,
+        leaf_a: str, leaf_b: str,
+    ) -> float:
+        """두 행동 쌍의 문자 겹침 기반 유사도를 반환한다.
 
-        # 신호 위반 여부로 1차 필터링
-        signal = features.get("signal_a", "불명")
-        if signal == "무시":
-            # 신호 무시 관련 코드 우선
-            violation_codes = [
-                c for c in matching_codes
-                if "신호" in self.codebook.get(c, "") or "위반" in self.codebook.get(c, "")
-            ]
-            if violation_codes:
-                matching_codes = violation_codes
-
-        # 속도 초과 여부로 2차 필터링
-        speed = features.get("speed_a", "불명")
-        if speed == "과속":
-            speed_codes = [
-                c for c in matching_codes
-                if "속도" in self.codebook.get(c, "") or "과속" in self.codebook.get(c, "")
-            ]
-            if speed_codes:
-                matching_codes = speed_codes
-
-        # 첫 번째 매칭 코드 반환 (또는 무작위)
-        return matching_codes[0] if matching_codes else None
-
-    def _compute_confidence(self, structured_info: dict, code: str) -> float:
-        """예측 신뢰도를 계산한다.
+        한글 특성상 어절 단위보다 문자 단위 겹침이 효과적.
+        A↔A, B↔B 방향과 A↔B, B↔A 방향 모두 계산해 최댓값을 취한다.
 
         Args:
-            structured_info: 구조화 정보.
-            code: 예측 코드.
+            action_a: VLM 추출 actor_a 행동 텍스트.
+            action_b: VLM 추출 actor_b 행동 텍스트.
+            leaf_a: hierarchy leaf의 A 텍스트.
+            leaf_b: hierarchy leaf의 B 텍스트.
 
         Returns:
-            신뢰도 (0.0~1.0).
+            유사도 점수 (0.0~1.0).
         """
-        # 간단한 신뢰도: "불명" 필드 비율에 따라 감소
-        if not structured_info:
-            return 0.0
+        def char_overlap(s1: str, s2: str) -> float:
+            if not s1 or not s2:
+                return 0.0
+            set1, set2 = set(s1), set(s2)
+            return len(set1 & set2) / max(len(set1), len(set2))
 
-        total_fields = 0
-        unknown_fields = 0
+        # 정방향: actor_a ↔ leaf_A, actor_b ↔ leaf_B
+        forward = (char_overlap(action_a, leaf_a) + char_overlap(action_b, leaf_b)) / 2
+        # 역방향: actor_a ↔ leaf_B, actor_b ↔ leaf_A (A/B가 바뀐 경우 대비)
+        reverse = (char_overlap(action_a, leaf_b) + char_overlap(action_b, leaf_a)) / 2
+        return max(forward, reverse)
 
-        def count_unknowns(obj: dict) -> Tuple[int, int]:
-            t, u = 0, 0
-            for v in obj.values():
-                if isinstance(v, dict):
-                    st, su = count_unknowns(v)
-                    t += st
-                    u += su
-                elif isinstance(v, str):
-                    t += 1
-                    if v == "불명":
-                        u += 1
-            return t, u
+    @staticmethod
+    def _completeness(structured_info: dict) -> float:
+        """structured_info에서 불명이 아닌 필드 비율을 반환한다."""
+        total = known = 0
+        for actor_key in ("actor_a", "actor_b"):
+            actor = structured_info.get(actor_key, {})
+            if isinstance(actor, dict):
+                for v in actor.values():
+                    if isinstance(v, str):
+                        total += 1
+                        if v not in ("불명", "unknown", ""):
+                            known += 1
+        return known / total if total > 0 else 0.5
 
-        total_fields, unknown_fields = count_unknowns(structured_info)
-
-        if total_fields == 0:
-            return 0.5
-        return max(0.1, 1.0 - (unknown_fields / total_fields) * 0.3)
-
-    def get_zero_shot_classes(self) -> Set[str]:
-        """훈련 데이터에 없는 (zero-shot) 사고 유형 코드를 반환한다.
-
-        Returns:
-            훈련 데이터 미포함 코드 세트.
-        """
-        all_codes = set(self.codebook.keys())
-        return all_codes - self.training_codes
-
-    def get_code_support(self, code: str) -> int:
-        """특정 코드의 훈련 샘플 개수를 반환한다.
-
-        Args:
-            code: 사고 유형 코드.
-
-        Returns:
-            샘플 개수. 코드가 없으면 0.
-        """
-        # 훈련 샘플 리스트를 저장하지 않으므로, 여기서는 구현 생략
-        # 향후 __init__에서 샘플 개수 저장 필요
-        return 0
+    def get_zero_shot_types(self) -> Set[int]:
+        """훈련 데이터에 없는 type 코드 세트를 반환한다."""
+        all_types: Set[int] = set()
+        for obj in self.hierarchy.values():
+            for place in obj.values():
+                for feature in place.values():
+                    for leaf in feature.values():
+                        if isinstance(leaf, dict) and "type" in leaf:
+                            all_types.add(leaf["type"])
+        return all_types - self.training_types
 
 
 def evaluate_predictions(
     predictions: List[dict],
-    gt_labels: List[dict],
+    gt_labels: list,
 ) -> dict:
     """사고 유형 분류 성능을 평가한다.
 
     Args:
-        predictions: [{"predicted_code": "A-01-01", ...}, ...] 리스트.
-        gt_labels: [{"traffic_accident_type": "A-01-01", ...}, ...] 리스트.
+        predictions: map_to_code 결과가 포함된 dict 리스트.
+                     각 항목: {"predicted_code": int|None, "parse_success": bool, ...}
+        gt_labels: AccidentSample 객체 또는 dict 리스트.
 
     Returns:
-        평가 결과 딕셔너리:
         {
             "overall_accuracy": float,
             "total": int,
             "parse_success_rate": float,
-            "per_class_f1": {코드: F1, ...},
-            "per_class_support": {코드: 샘플수, ...},
+            "per_class_f1": {type(int): f1, ...},
+            "per_class_support": {type(int): count, ...},
             "zero_shot_f1": float,
         }
     """
-    from collections import defaultdict
-    from sklearn.metrics import f1_score, precision_recall_fscore_support
-
-    if len(predictions) != len(gt_labels):
-        raise ValueError("predictions과 gt_labels 길이 불일치")
-
-    # 파싱 성공 여부
     parse_successes = [p.get("parse_success", False) for p in predictions]
-    parse_success_rate = sum(parse_successes) / len(parse_successes) if parse_successes else 0.0
+    parse_success_rate = (
+        sum(parse_successes) / len(parse_successes) if parse_successes else 0.0
+    )
 
-    # 유효한 예측 필터링
-    valid_preds = []
-    valid_gts = []
-    for pred, gt in zip(predictions, gt_labels):
-        if pred.get("predicted_code") and gt.get("traffic_accident_type"):
-            valid_preds.append(pred["predicted_code"])
-            valid_gts.append(gt["traffic_accident_type"])
+    # GT type 추출 (AccidentSample 또는 dict)
+    gt_types: List[Optional[int]] = []
+    for sample in gt_labels:
+        gt_types.append(AccidentTypeMapper._extract_gt_type(sample))
+
+    valid_preds: List[int] = []
+    valid_gts: List[int] = []
+    for pred, gt in zip(predictions, gt_types):
+        p_code = pred.get("predicted_code")
+        if p_code is not None and gt is not None:
+            try:
+                valid_preds.append(int(p_code))
+                valid_gts.append(int(gt))
+            except (ValueError, TypeError):
+                continue
 
     if not valid_preds:
         return {
@@ -283,40 +293,47 @@ def evaluate_predictions(
             "zero_shot_f1": 0.0,
         }
 
-    # 전체 정확도
-    overall_accuracy = sum(p == g for p, g in zip(valid_preds, valid_gts)) / len(valid_preds)
+    overall_accuracy = sum(
+        p == g for p, g in zip(valid_preds, valid_gts)
+    ) / len(valid_preds)
 
-    # Per-class F1 (모든 클래스)
-    all_codes = sorted(set(valid_gts + valid_preds))
-    per_class_f1 = {}
-    per_class_support = defaultdict(int)
+    # per-class F1 (sklearn 없이 직접 계산)
+    per_class_support: Dict[int, int] = defaultdict(int)
+    per_class_tp: Dict[int, int] = defaultdict(int)
+    per_class_fp: Dict[int, int] = defaultdict(int)
+    per_class_fn: Dict[int, int] = defaultdict(int)
 
-    for code in all_codes:
-        code_preds = [1 if p == code else 0 for p in valid_preds]
-        code_gts = [1 if g == code else 0 for g in valid_gts]
+    for p, g in zip(valid_preds, valid_gts):
+        per_class_support[g] += 1
+        if p == g:
+            per_class_tp[p] += 1
+        else:
+            per_class_fp[p] += 1
+            per_class_fn[g] += 1
 
-        if sum(code_gts) > 0:
-            try:
-                f1 = f1_score(code_gts, code_preds, zero_division=0)
-                per_class_f1[code] = f1
-                per_class_support[code] = sum(code_gts)
-            except Exception as e:
-                logger.warning(f"F1 계산 실패 (코드 {code}): {e}")
-                per_class_f1[code] = 0.0
+    per_class_f1: Dict[int, float] = {}
+    for code in per_class_support:
+        tp = per_class_tp[code]
+        fp = per_class_fp[code]
+        fn = per_class_fn[code]
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if (precision + recall) > 0
+            else 0.0
+        )
+        per_class_f1[code] = round(f1, 4)
 
-    # Zero-shot F1 (훈련 데이터 미포함 코드)
-    # 참고: 여기서는 all_codes 중 일부를 zero-shot으로 간주 (실제로는 훈련 셋과 비교 필요)
-    zero_shot_codes = [c for c in all_codes if per_class_support[c] == 0]
-    zero_shot_f1 = (
-        sum(per_class_f1.get(c, 0.0) for c in zero_shot_codes) / len(zero_shot_codes)
-        if zero_shot_codes
-        else 0.0
-    )
+    # zero-shot F1: 훈련 데이터에 없는 GT type만 계산
+    # (gt_labels 기반 training_types는 여기서 추정 불가 → 외부 주입 필요시 확장)
+    zero_shot_f1 = 0.0
 
     return {
-        "overall_accuracy": overall_accuracy,
+        "overall_accuracy": round(overall_accuracy, 4),
         "total": len(predictions),
-        "parse_success_rate": parse_success_rate,
+        "valid_predictions": len(valid_preds),
+        "parse_success_rate": round(parse_success_rate, 4),
         "per_class_f1": per_class_f1,
         "per_class_support": dict(per_class_support),
         "zero_shot_f1": zero_shot_f1,

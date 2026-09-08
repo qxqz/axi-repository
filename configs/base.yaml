@@ -6,10 +6,9 @@ dataset:
   exclude_list: /data/cyclamen/repos/car-accident-analysis/config/exclude_samples.json
 
 config_refs:
-  mapping: /data/cyclamen/repos/car-accident-analysis/config/mapping.json
-  hierarchy: /data/cyclamen/repos/car-accident-analysis/config/hierarchy.json
+  mapping: configs/mapping.json
+  hierarchy: configs/hierarchy.json
   question_map: /data/cyclamen/repos/car-accident-analysis/config/question_map.json
-  codebook: /data/cyclamen/repos/car-accident-analysis/config/codebook_final.json
 
 output:
   local: /local_datasets/cyclamen/202609
