@@ -34,10 +34,10 @@ class QwenVLMClient:
             RuntimeError: 모델 로드 실패 시.
         """
         try:
-            from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
+            from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
         except ImportError:
             raise ImportError(
-                "transformers 패키지를 설치해주세요: pip install transformers"
+                "transformers 패키지를 설치해주세요: pip install transformers>=4.47.0"
             )
 
         try:
@@ -46,8 +46,8 @@ class QwenVLMClient:
                 model_name,
                 trust_remote_code=True,
             )
-            print("[VLM] Qwen2VLForConditionalGeneration 모델 로드 중...")
-            self.model = Qwen2VLForConditionalGeneration.from_pretrained(
+            print("[VLM] Qwen2_5_VLForConditionalGeneration 모델 로드 중...")
+            self.model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
                 model_name,
                 torch_dtype=torch.bfloat16,
                 attn_implementation="flash_attention_2",
