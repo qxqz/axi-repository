@@ -7,8 +7,8 @@
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
-#SBATCH -w moana-u3
-#SBATCH -t 0-2:00:00
+#SBATCH -w moana-u2
+#SBATCH -t 1-0
 #SBATCH -o logs/%A-setup-axi2.out
 
 echo "======== axi2 환경 구성 시작 ========"
