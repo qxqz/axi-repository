@@ -42,10 +42,19 @@ class AccidentTypeMapper:
         except Exception as e:
             logger.warning(f"codebook 로드 실패: {e}. 빈 codebook 사용.")
 
-        # 훈련 코드 파악
+        # 훈련 코드 파악 (AccidentSample 객체 또는 dict 모두 지원)
         if training_dataset:
             for sample in training_dataset:
-                code = sample.get("accident_type") or sample.get("traffic_accident_type")
+                if hasattr(sample, "video_label"):
+                    # AccidentSample 객체
+                    code = sample.video_label.get("video", {}).get(
+                        "traffic_accident_type"
+                    )
+                else:
+                    # dict
+                    code = sample.get("accident_type") or sample.get(
+                        "traffic_accident_type"
+                    )
                 if code:
                     self.training_codes.add(str(code))
 
