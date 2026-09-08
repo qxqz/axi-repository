@@ -57,6 +57,7 @@ echo "  PyTorch 설치 완료"
 # flash-attn (GPU 노드에서 컴파일, 시간 소요)
 echo ""
 echo "[4/6] flash-attn 설치 (컴파일 포함, 10~20분 소요)..."
+pip install psutil packaging ninja
 pip install flash-attn --no-build-isolation
 FLASH_EXIT=$?
 if [ ${FLASH_EXIT} -ne 0 ]; then
