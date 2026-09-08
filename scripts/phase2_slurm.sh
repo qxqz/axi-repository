@@ -16,8 +16,8 @@ echo "Python: $(which python)"
 echo "Time: $(date)"
 
 # Conda environment activation
-source /data/"${USER}"/anaconda3/bin/activate
-conda activate axi
+source /data/cyclamen/anaconda3/bin/activate
+conda activate axi2
 
 # HuggingFace 캐시를 로컬 디스크로 설정 (더 빠른 접근)
 export HF_HOME=/local_datasets/"${USER}"/hf_cache
