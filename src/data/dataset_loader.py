@@ -7,8 +7,10 @@ AIHUB 교통사고 영상 데이터셋 로더
 - 이미지 라벨: {data_root}/{split}/이미지라벨_extracted_correct/{video_name}/*.json
 """
 
+import hashlib
 import json
 import os
+import pickle
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -25,22 +27,69 @@ class AccidentSample:
     negligence_rate_b: int
 
 
+def _get_cache_path(
+    data_root: str,
+    split: str,
+    exclude_list: Optional[str],
+) -> Path:
+    """캐시 파일 경로를 반환한다.
+
+    캐시 키: data_root + split + exclude_list 경로를 MD5 해시한 값.
+    캐시 위치: /local_datasets/{user}/202609/ (worker node 로컬 디스크).
+    헤드 노드에서 접근 불가한 경우 /tmp/ 로 폴백한다.
+
+    Args:
+        data_root: 데이터셋 루트 경로.
+        split: 데이터 분할 이름.
+        exclude_list: 제외 목록 파일 경로 (없으면 빈 문자열).
+
+    Returns:
+        캐시 파일 경로 (Path 객체).
+    """
+    key = f"{data_root}|{split}|{exclude_list or ''}"
+    key_hash = hashlib.md5(key.encode()).hexdigest()[:8]
+    cache_filename = f"dataset_cache_{split}_{key_hash}.pkl"
+
+    user = os.environ.get("USER", "cyclamen")
+    local_cache_dir = Path(f"/local_datasets/{user}/202609")
+    if local_cache_dir.exists():
+        return local_cache_dir / cache_filename
+    return Path("/tmp") / cache_filename
+
+
 def load_dataset(
     data_root: str,
     split: str = "Training",
-    exclude_list: Optional[str] = None
+    exclude_list: Optional[str] = None,
+    cache: bool = True,
 ) -> List[AccidentSample]:
-    """
-    AIHUB 데이터셋 로드
+    """AIHUB 데이터셋 로드.
+
+    동일한 인자로 재실행 시 로컬 디스크 pickle 캐시를 사용해 빠르게 로드한다.
+    캐시가 없거나 cache=False이면 원본 JSON에서 전체 로드 후 캐시를 저장한다.
 
     Args:
-        data_root: 데이터셋 루트 경로
-        split: "Training" 또는 "Validation"
-        exclude_list: 제외할 샘플 ID 목록 JSON 파일 경로
+        data_root: 데이터셋 루트 경로.
+        split: "Training" 또는 "Validation".
+        exclude_list: 제외할 샘플 ID 목록 JSON 파일 경로.
+        cache: True이면 캐시 사용 (기본값). False이면 항상 원본에서 로드.
 
     Returns:
-        AccidentSample 리스트
+        AccidentSample 리스트.
     """
+    cache_path = _get_cache_path(data_root, split, exclude_list)
+
+    # 캐시 히트
+    if cache and cache_path.exists():
+        print(f"  [캐시] {cache_path} 에서 로드 중...", flush=True)
+        with open(cache_path, "rb") as f:
+            samples = pickle.load(f)
+        print(f"  [캐시] ✓ {len(samples)} 샘플 로드 완료 (캐시 사용)", flush=True)
+        return samples
+
+    # 캐시 미스 → 원본 로드
+    if cache:
+        print(f"  [캐시] 미스 → 원본 JSON에서 로드 후 캐시 저장 예정", flush=True)
 
     # 제외 목록 로드
     excluded_videos = set()
@@ -112,6 +161,16 @@ def load_dataset(
         )
 
         samples.append(sample)
+
+    # 캐시 저장
+    if cache:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(cache_path, "wb") as f:
+                pickle.dump(samples, f)
+            print(f"  [캐시] ✓ {cache_path} 에 저장 완료", flush=True)
+        except Exception as e:
+            print(f"  [캐시] 저장 실패 (무시): {e}", flush=True)
 
     return samples
 
