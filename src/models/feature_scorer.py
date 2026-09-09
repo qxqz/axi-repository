@@ -125,13 +125,21 @@ class FeatureScorer:
         if not frames:
             return self._default_features()
 
-        # YOLO 배치 inference: 모든 프레임에 대해 한 번만 실행
-        yolo_results = self._run_yolo_batch(frames)
+        # 640px 리사이즈 프레임: signal_color, ego_motion에도 사용 (속도 최적화)
+        resized_frames = []
+        for f in frames:
+            h, w = f.shape[:2]
+            new_w = 640
+            new_h = int(h * new_w / w)
+            resized_frames.append(cv2.resize(f, (new_w, new_h), interpolation=cv2.INTER_LINEAR))
+
+        # YOLO 배치 inference: resized_frames로 한 번만 실행
+        yolo_results = self._run_yolo_batch_resized(resized_frames)
 
         is_rear_end = self._detect_rear_end_from_results(frames, yolo_results)
-        signal_color = self._detect_signal_color(frames)
+        signal_color = self._detect_signal_color(resized_frames)
         is_centerline_cross = self._detect_centerline_cross_from_results(frames, yolo_results)
-        ego_motion_type = self._detect_ego_motion(frames)
+        ego_motion_type = self._detect_ego_motion(resized_frames)
 
         return {
             "is_rear_end": is_rear_end,
@@ -140,29 +148,19 @@ class FeatureScorer:
             "ego_motion_type": ego_motion_type,
         }
 
-    def _run_yolo_batch(self, frames: List[np.ndarray]) -> List:
-        """모든 프레임을 640px로 리사이즈 후 YOLO 배치 inference를 실행한다.
-
-        원본 프레임(1920×1080 등)을 그대로 넣으면 매우 느리므로
-        YOLO 입력 전에만 640px로 리사이즈하여 속도를 높인다.
-        bbox 좌표는 리사이즈된 해상도 기준임에 주의.
+    def _run_yolo_batch_resized(self, resized_frames: List[np.ndarray]) -> List:
+        """이미 640px로 리사이즈된 프레임들로 YOLO 배치 inference를 실행한다.
 
         Args:
-            frames: 샘플링된 프레임 리스트.
+            resized_frames: 640px 너비로 리사이즈된 프레임 리스트.
 
         Returns:
-            YOLO results 리스트 (프레임별). YOLO 없으면 빈 리스트.
+            YOLO results 리스트 (640px 기준 bbox 좌표). YOLO 없으면 빈 리스트.
         """
-        if self.yolo_model is None or not frames:
+        if self.yolo_model is None or not resized_frames:
             return []
         try:
-            resized = []
-            for f in frames:
-                h, w = f.shape[:2]
-                new_w = 640
-                new_h = int(h * new_w / w)
-                resized.append(cv2.resize(f, (new_w, new_h), interpolation=cv2.INTER_LINEAR))
-            results = self.yolo_model(resized, verbose=False, conf=self.conf_threshold)
+            results = self.yolo_model(resized_frames, verbose=False, conf=self.conf_threshold)
             return results
         except Exception as e:
             logger.warning(f"YOLO 배치 추론 실패: {e}")
@@ -261,9 +259,11 @@ class FeatureScorer:
     def _detect_rear_end_from_results(self, frames: List[np.ndarray], yolo_results: List) -> bool:
         """YOLO 결과를 받아 전방 차량 bbox 크기 급증 여부로 추돌 판단한다.
 
+        YOLO 입력이 640px로 리사이즈되었으므로, 비율 기반 ROI 계산은 동일하게 적용됨.
+
         Args:
-            frames: 샘플링된 프레임 리스트.
-            yolo_results: _run_yolo_batch() 반환값.
+            frames: 샘플링된 프레임 리스트 (원본 해상도).
+            yolo_results: _run_yolo_batch() 반환값 (640px 기준 좌표).
 
         Returns:
             추돌(급접근) 여부.
@@ -271,10 +271,13 @@ class FeatureScorer:
         if not yolo_results or len(frames) < 4:
             return False
 
-        h, w = frames[0].shape[:2]
-        roi_x1, roi_x2 = int(w * 0.25), int(w * 0.75)
-        roi_y1, roi_y2 = int(h * 0.10), int(h * 0.65)
-        frame_area = float(h * w)
+        # YOLO 결과는 640px 기준 좌표
+        yolo_w = 640
+        orig_h, orig_w = frames[0].shape[:2]
+        yolo_h = int(orig_h * yolo_w / orig_w)
+        roi_x1, roi_x2 = int(yolo_w * 0.25), int(yolo_w * 0.75)
+        roi_y1, roi_y2 = int(yolo_h * 0.10), int(yolo_h * 0.65)
+        frame_area = float(yolo_w * yolo_h)
 
         def get_max_area(result) -> float:
             best = 0.0
@@ -365,9 +368,11 @@ class FeatureScorer:
     ) -> bool:
         """YOLO 결과를 받아 화면 왼쪽 상단 차량 진입 여부로 중앙선 침범 판단.
 
+        YOLO 입력이 640px로 리사이즈되었으므로 bbox 좌표는 640px 기준.
+
         Args:
-            frames: 샘플링된 프레임 리스트.
-            yolo_results: _run_yolo_batch() 반환값.
+            frames: 샘플링된 프레임 리스트 (원본 해상도).
+            yolo_results: _run_yolo_batch() 반환값 (640px 기준 좌표).
 
         Returns:
             중앙선 침범 가능성 여부.
@@ -375,8 +380,11 @@ class FeatureScorer:
         if not yolo_results or not frames:
             return False
 
-        h, w = frames[0].shape[:2]
-        center_x = w // 2
+        yolo_w = 640
+        orig_h, orig_w = frames[0].shape[:2]
+        yolo_h = int(orig_h * yolo_w / orig_w)
+        center_x = yolo_w // 2
+        h = yolo_h
         left_detections = 0
         # 전반부 프레임만 사용
         target_results = yolo_results[: len(yolo_results) // 2 + 1]
