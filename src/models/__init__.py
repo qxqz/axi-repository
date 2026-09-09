@@ -19,6 +19,7 @@ from .llm_client import (
 )
 from .qwen_vlm_client import QwenVLMClient
 from .priority_detector import PriorityDetector
+from .feature_scorer import FeatureScorer
 from .type_mapper import AccidentTypeMapper, evaluate_predictions
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "QwenVLMClient",
     "iFinderExtractor",
     "PriorityDetector",
+    "FeatureScorer",
     "AccidentTypeMapper",
     "evaluate_predictions",
     "extract_keyframes",
