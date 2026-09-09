@@ -102,20 +102,23 @@ class AccidentTypeMapper:
         structured_info: Optional[dict],
         object_id: int,
         place_id: int,
+        priority: Optional[str] = None,
     ) -> Tuple[Optional[int], float]:
         """구조화 JSON → 가장 유사한 사고 유형 type(int).
 
         Args:
             structured_info: iFinderExtractor가 추출한 dict.
-                             None이면 (None, 0.0) 반환.
+                             None이어도 priority가 있으면 탐색 진행.
             object_id: AIHUB 라벨의 accident_object 숫자 코드.
             place_id: AIHUB 라벨의 accident_place 숫자 코드.
+            priority: 선/후진입 판단 결과. "A"이면 자차가 선진입,
+                      "B"이면 상대방이 선진입, None이면 미사용.
 
         Returns:
             (predicted_type, confidence) 튜플.
             예측 실패 시 (None, 0.0).
         """
-        if not structured_info:
+        if not structured_info and priority is None:
             return None, 0.0
 
         # 숫자 → 한국어 변환
@@ -132,11 +135,11 @@ class AccidentTypeMapper:
             logger.debug(f"hierarchy에 경로 없음: {object_name} > {place_name}")
             return None, 0.0
 
-        # actor_a/b 행동 텍스트 추출
-        action_a = self._get_action_text(structured_info, "actor_a")
-        action_b = self._get_action_text(structured_info, "actor_b")
+        # actor_a/b 행동 텍스트 추출 (structured_info 없으면 빈 문자열)
+        action_a = self._get_action_text(structured_info or {}, "actor_a")
+        action_b = self._get_action_text(structured_info or {}, "actor_b")
 
-        # 모든 leaf node 탐색 → 최고 유사도 선택
+        # 모든 leaf node 탐색 → 최고 점수 선택
         best_type: Optional[int] = None
         best_score: float = -1.0
 
@@ -146,10 +149,28 @@ class AccidentTypeMapper:
             for leaf in feature_node.values():
                 if not isinstance(leaf, dict) or "type" not in leaf:
                     continue
-                score = self._similarity_score(
-                    action_a, action_b,
-                    leaf.get("A", ""), leaf.get("B", ""),
-                )
+
+                leaf_a = leaf.get("A", "")
+                leaf_b = leaf.get("B", "")
+
+                # priority 보너스: 선/후진입 정보가 있으면 일치하는 leaf에 가산점
+                priority_bonus = 0.0
+                if priority == "A":
+                    # 자차(A)가 선진입 → leaf_A에 "선진입", leaf_B에 "후진입" 포함 선호
+                    if "선진입" in leaf_a and "후진입" in leaf_b:
+                        priority_bonus = 0.5
+                    elif "후진입" in leaf_a and "선진입" in leaf_b:
+                        priority_bonus = -0.3  # 역방향 페널티
+                elif priority == "B":
+                    # 상대방(B)가 선진입 → leaf_B에 "선진입", leaf_A에 "후진입" 포함 선호
+                    if "선진입" in leaf_b and "후진입" in leaf_a:
+                        priority_bonus = 0.5
+                    elif "후진입" in leaf_b and "선진입" in leaf_a:
+                        priority_bonus = -0.3
+
+                sim_score = self._similarity_score(action_a, action_b, leaf_a, leaf_b)
+                score = sim_score + priority_bonus
+
                 if score > best_score:
                     best_score = score
                     best_type = leaf["type"]
@@ -157,9 +178,16 @@ class AccidentTypeMapper:
         if best_type is None:
             return None, 0.0
 
-        # 신뢰도: 유사도 점수 + structured_info 완성도 반영
-        completeness = self._completeness(structured_info)
-        confidence = round(best_score * 0.7 + completeness * 0.3, 4)
+        # 신뢰도 계산
+        completeness = self._completeness(structured_info or {})
+        priority_weight = 0.4 if priority in ("A", "B") else 0.0
+        sim_weight = 0.7 - priority_weight * 0.3
+        confidence = round(
+            min(1.0, max(0.0, best_score)) * sim_weight
+            + completeness * 0.3
+            + priority_weight,
+            4,
+        )
         return best_type, confidence
 
     @staticmethod
