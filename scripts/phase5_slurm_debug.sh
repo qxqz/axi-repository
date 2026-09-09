@@ -1,9 +1,8 @@
 #!/usr/bin/bash
 
 #SBATCH -J phase5-debug
-#SBATCH --gres=gpu:0
-#SBATCH --cpus-per-gpu=8
-#SBATCH --mem-per-gpu=29G
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u2
 #SBATCH -t 0-1
