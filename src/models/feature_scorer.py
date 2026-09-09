@@ -181,6 +181,10 @@ class FeatureScorer:
         if best_leaf is None:
             return None, 50, 50, 0.0
 
+        # 매칭된 feature가 아무것도 없으면 (score=0) → 예측 신뢰도 없음, 중립 반환
+        if best_score <= 0.0:
+            return None, 50, 50, 0.0
+
         negligence_a = int(best_leaf.get("negligence_A", 50))
         negligence_b = int(best_leaf.get("negligence_B", 50))
         predicted_type = int(best_leaf["type"])
@@ -290,16 +294,30 @@ class FeatureScorer:
                 hsv, np.array(_HSV_YELLOW[0]), np.array(_HSV_YELLOW[1])
             )
 
-            # 감지된 픽셀 수가 최소 임계값(50px) 이상이면 투표
-            if cv2.countNonZero(red_mask) > 50:
-                color_votes["red"] += 1
-            if cv2.countNonZero(green_mask) > 50:
-                color_votes["green"] += 1
-            if cv2.countNonZero(yellow_mask) > 50:
-                color_votes["yellow"] += 1
+            # 신호등 원형 blob 검증: contour 크기가 작고 원형에 가까워야 신호등
+            # 픽셀 임계값을 높여 차량 후미등·간판 등 오탐 억제
+            for color, mask in [("red", red_mask), ("green", green_mask), ("yellow", yellow_mask)]:
+                if cv2.countNonZero(mask) < 200:
+                    continue
+                # contour 기반 원형 검증
+                contours, _ = cv2.findContours(
+                    mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                )
+                for cnt in contours:
+                    area = cv2.contourArea(cnt)
+                    if area < 150:
+                        continue
+                    perimeter = cv2.arcLength(cnt, True)
+                    if perimeter == 0:
+                        continue
+                    circularity = 4 * np.pi * area / (perimeter ** 2)
+                    # 원형도 0.4 이상 + 면적 150~5000px (너무 크면 신호등 아님)
+                    if circularity >= 0.4 and area <= 5000:
+                        color_votes[color] += 1
+                        break
 
         max_votes = max(color_votes.values())
-        if max_votes < 2:  # 최소 2개 프레임에서 감지되어야 신뢰
+        if max_votes < 3:  # 최소 3개 프레임에서 일관되게 감지되어야 신뢰
             return "none"
         return max(color_votes, key=lambda k: color_votes[k])
 
