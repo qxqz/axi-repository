@@ -119,6 +119,7 @@ class iFinderExtractor:
         schema = self.SCHEMAS.get(object_id, self.SCHEMAS[0])
 
         last_response: str = ""
+        last_exception: str = ""
         for attempt in range(self.max_retries):
             try:
                 prompt = self._build_prompt(schema, place_text, object_id)
@@ -138,15 +139,16 @@ class iFinderExtractor:
                         "error": None,
                     }
             except Exception as e:
-                if attempt == self.max_retries - 1:
-                    logger.debug(f"추출 실패 (시도 {attempt + 1}/{self.max_retries}): {e}")
-                else:
-                    logger.debug(f"재시도 {attempt + 1}/{self.max_retries}: {e}")
+                last_exception = str(e)
+                logger.debug(f"재시도 {attempt + 1}/{self.max_retries}: {e}")
 
         return {
             "structured_info": None,
             "parse_success": False,
-            "error": f"JSON 파싱 실패. 마지막 응답(앞300자): {last_response[:300]}",
+            "error": (
+                f"exception={last_exception[:200]} | "
+                f"response={last_response[:200]}"
+            ),
         }
 
     def _get_place_text(self, place_id: int) -> str:
