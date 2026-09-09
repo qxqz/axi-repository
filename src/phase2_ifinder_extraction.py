@@ -142,6 +142,7 @@ def main() -> None:
     all_predictions = []
     parse_success_count = 0
     skipped_count = 0
+    debug_logged = False  # 첫 파싱 실패 응답 로그 1회만 출력
 
     for idx, sample in enumerate(dataset):
         if (idx + 1) % max(1, len(dataset) // 10) == 0:
@@ -183,6 +184,12 @@ def main() -> None:
                 structured_info = extraction_result["structured_info"]
             else:
                 structured_info = None
+                # 첫 파싱 실패 시 raw response 디버그 출력
+                if not debug_logged:
+                    raw_err = extraction_result.get("error", "")
+                    print(f"\n  [DEBUG] 첫 파싱 실패 샘플 idx={idx}")
+                    print(f"  [DEBUG] 오류: {raw_err}")
+                    debug_logged = True
 
             # 사고 유형 예측
             predicted_code, confidence = mapper.map_to_code(
@@ -221,10 +228,9 @@ def main() -> None:
 
     # 5. 성능 평가
     print("\n[Step 5] 성능 평가 중...")
-    eval_result = evaluate_predictions(
-        predictions=all_predictions,
-        gt_labels=dataset,
-    )
+    # all_predictions에는 이미 gt_accident_type이 포함되어 있으므로
+    # dataset(원본 인덱스)과 별도로 평가 함수에 GT를 직접 전달
+    eval_result = evaluate_predictions(predictions=all_predictions)
 
     print(f"  Overall Accuracy: {eval_result['overall_accuracy']:.4f}")
     print(f"  Parse Success Rate: {eval_result['parse_success_rate']:.4f}")

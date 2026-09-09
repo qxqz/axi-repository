@@ -236,9 +236,25 @@ outputs/
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-### 4.1 가설 검증 결과
-- **현재**: Job 제출 대기 (구현 완료)
-- **예상 완료**: Slurm job 제출 후 2~3시간
+### 4.1 가설 검증 결과 (실행 중)
+
+#### Job 140263 (첫 시도) - 실패
+- **종료 시간**: 2026-09-08 05:34:57 KST
+- **종료 이유**: 시간 제한 초과 (6시간)
+- **실패 지점**: VLM 모델 다운로드 중 (80% 완료)
+- **원인 분석**:
+  - Qwen2.5-VL-7B 모델: ~14GB (5 shards)
+  - 네트워크 다운로드: 약 3.3분/shard
+  - 모델 초기화 + 로딩 추가 시간 소요
+  - 예상 2~3시간 < 설정된 6시간이지만, 모델 다운로드 병목 발생
+
+#### Job 140275 (재시도) - 진행 중
+- **제출 시간**: 2026-09-08 07:49:44 KST
+- **주요 개선사항**:
+  - 시간 제한: 6시간 → 12시간 (모델 다운로드 충분한 여유)
+  - HF 캐시: `/local_datasets/cyclamen/hf_cache` (로컬 빠른 디스크)
+  - VLM 로그: 상세 진행 상황 표시
+- **예상 완료**: 2026-09-08 10:00~11:00 KST
 - **검증 방식**: ifinder_eval.json의 per_class_f1 분포 분석
 
 ### 4.2 시사점
@@ -314,6 +330,38 @@ ssh seraph "ls -lah /data/cyclamen/repos/202609/outputs/ && \
 
 ---
 
-**상태**: 구현 완료, Slurm 제출 대기  
+---
+
+## 6. 버그 수정 (2026-09-09)
+
+### 결과 (Job 140275 최종 출력)
+```
+Overall Accuracy: 0.0000
+Parse Success Rate: 0.0000
+Zero-shot F1: 0.0000
+Total Predictions: 17637
+```
+
+### 원인 분석
+
+#### 버그 1: GT-예측 인덱스 불일치 (Accuracy = 0의 주원인)
+- **위치**: `src/phase2_ifinder_extraction.py`, `evaluate_predictions` 호출부
+- **문제**: `evaluate_predictions(predictions=all_predictions, gt_labels=dataset)` 형태로 호출 시, `dataset`(17645개)과 `all_predictions`(17637개, 스킵 8개 제외)의 인덱스가 어긋남
+- **영향**: zip으로 쌍을 맞출 때 wrong GT와 매칭 → accuracy 0
+
+#### 버그 2: Parse Success Rate = 0
+- **가능한 원인**: Qwen2.5-VL이 `모든` 샘플에서 ` ```json ``` ` 포맷을 따르지 않음
+- **디버그 추가**: `last_response[:300]`을 error 필드에 저장, phase2에서 첫 파싱 실패 시 로그 출력
+
+### 수정 내용
+- `src/models/type_mapper.py`: `evaluate_predictions(gt_labels)` 파라미터 제거 → predictions 내부 `gt_accident_type` 직접 참조
+- `src/phase2_ifinder_extraction.py`: `evaluate_predictions` 호출 시 `gt_labels=dataset` 제거
+- `src/models/ifinder_extractor.py`: 파싱 실패 시 `last_response[:300]`을 error에 포함하여 디버그 가능
+
+### 다음 Slurm 제출 계획
+- `--sample-count 50`으로 소규모 테스트 실행 후 디버그 로그 확인
+- Parse failure 원인 파악 후 프롬프트 또는 파싱 로직 개선
+
+**상태**: 버그 수정 완료, 재실행 필요  
 **담당자**: Claude Code AI  
-**마지막 업데이트**: 2026-09-07 23:00
+**마지막 업데이트**: 2026-09-09

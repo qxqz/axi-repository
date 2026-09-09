@@ -118,6 +118,7 @@ class iFinderExtractor:
         # object_id별 스키마 선택
         schema = self.SCHEMAS.get(object_id, self.SCHEMAS[0])
 
+        last_response: str = ""
         for attempt in range(self.max_retries):
             try:
                 prompt = self._build_prompt(schema, place_text, object_id)
@@ -127,6 +128,7 @@ class iFinderExtractor:
                     max_new_tokens=512,
                     temperature=0.3,  # 구조화 정보 추출은 낮은 온도 사용
                 )
+                last_response = response
 
                 structured_info = self._parse_json_response(response)
                 if structured_info:
@@ -144,7 +146,7 @@ class iFinderExtractor:
         return {
             "structured_info": None,
             "parse_success": False,
-            "error": "JSON 파싱 실패 (모든 재시도 소진)",
+            "error": f"JSON 파싱 실패. 마지막 응답(앞300자): {last_response[:300]}",
         }
 
     def _get_place_text(self, place_id: int) -> str:

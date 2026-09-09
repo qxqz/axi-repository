@@ -241,16 +241,21 @@ class AccidentTypeMapper:
         return all_types - self.training_types
 
 
-def evaluate_predictions(
-    predictions: List[dict],
-    gt_labels: list,
-) -> dict:
+def evaluate_predictions(predictions: List[dict]) -> dict:
     """사고 유형 분류 성능을 평가한다.
+
+    각 prediction 항목에 gt_accident_type이 포함되어 있어야 한다.
+    dataset 인덱스와 predictions 인덱스 불일치 문제를 방지하기 위해
+    predictions 내부의 GT를 직접 사용한다.
 
     Args:
         predictions: map_to_code 결과가 포함된 dict 리스트.
-                     각 항목: {"predicted_code": int|None, "parse_success": bool, ...}
-        gt_labels: AccidentSample 객체 또는 dict 리스트.
+                     각 항목: {
+                         "predicted_code": int|None,
+                         "parse_success": bool,
+                         "gt_accident_type": int|str|None,
+                         ...
+                     }
 
     Returns:
         {
@@ -267,19 +272,15 @@ def evaluate_predictions(
         sum(parse_successes) / len(parse_successes) if parse_successes else 0.0
     )
 
-    # GT type 추출 (AccidentSample 또는 dict)
-    gt_types: List[Optional[int]] = []
-    for sample in gt_labels:
-        gt_types.append(AccidentTypeMapper._extract_gt_type(sample))
-
     valid_preds: List[int] = []
     valid_gts: List[int] = []
-    for pred, gt in zip(predictions, gt_types):
+    for pred in predictions:
         p_code = pred.get("predicted_code")
-        if p_code is not None and gt is not None:
+        gt_raw = pred.get("gt_accident_type")
+        if p_code is not None and gt_raw is not None:
             try:
                 valid_preds.append(int(p_code))
-                valid_gts.append(int(gt))
+                valid_gts.append(int(gt_raw))
             except (ValueError, TypeError):
                 continue
 
