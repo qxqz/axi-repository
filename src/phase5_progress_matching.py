@@ -31,6 +31,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.data.dataset_loader import AccidentSample, load_dataset
+from src.models.feature_scorer import FeatureScorer
 from src.models.progress_matcher import ProgressMatcher
 
 logging.basicConfig(
@@ -189,6 +190,12 @@ def main() -> None:
     parser.add_argument("--config", default="configs/base.yaml", help="설정 파일 경로")
     parser.add_argument("--sample-count", type=int, default=None, help="처리할 샘플 수 (디버그용)")
     parser.add_argument("--output-dir", default=None, help="결과 저장 디렉토리")
+    parser.add_argument(
+        "--mode",
+        choices=["label", "cv"],
+        default="label",
+        help="label: 라벨 행동 코드 사용 (상한선), cv: CV feature 자동 추출 (실제 자동화)",
+    )
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -198,8 +205,9 @@ def main() -> None:
     output_dir = Path(args.output_dir or output_cfg.get("backup", "outputs"))
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    mode = args.mode
     print("=" * 70)
-    print("Phase 5: 행동 기반 과실비율 예측 (Progress Matching)")
+    print(f"Phase 5: 행동 기반 과실비율 예측 (mode={mode})")
     print("=" * 70)
 
     # Step 1: 데이터셋 로드
@@ -225,8 +233,8 @@ def main() -> None:
         valid_samples = valid_samples[: args.sample_count]
         print(f"  (디버그) {args.sample_count}개로 제한")
 
-    # Step 3: ProgressMatcher 초기화
-    print("\n[Step 3] ProgressMatcher 초기화 중...")
+    # Step 3: 모델 초기화
+    print("\n[Step 3] 모델 초기화 중...")
     config_refs = config.get("config_refs", {})
     matcher = ProgressMatcher(
         hierarchy_path=config_refs.get("hierarchy", "configs/hierarchy.json"),
@@ -234,8 +242,16 @@ def main() -> None:
     )
     print("  ✓ ProgressMatcher 준비 완료")
 
+    scorer: Optional[FeatureScorer] = None
+    if mode == "cv":
+        scorer = FeatureScorer(
+            hierarchy_path=config_refs.get("hierarchy", "configs/hierarchy.json"),
+            mapping_path=config_refs.get("mapping", "configs/mapping.json"),
+        )
+        print("  ✓ FeatureScorer 준비 완료")
+
     # Step 4: 예측
-    print(f"\n[Step 4] 과실비율 예측 중... ({len(valid_samples)}개)")
+    print(f"\n[Step 4] 과실비율 예측 중... ({len(valid_samples)}개, mode={mode})")
     results = []
     log_interval = max(1, len(valid_samples) // 10)
 
@@ -246,46 +262,53 @@ def main() -> None:
         v = sample.video_label.get("video", {})
         object_id = int(v.get("accident_object", 0))
         place_id = int(v.get("accident_place", 0))
-
-        # 자차/상대차 행동 코드
-        a_code = v.get("vehicle_a_progress_info")
-        b_code = v.get("vehicle_b_progress_info")
-
-        if ego_is_a:
-            ego_code = a_code
-            opp_code = b_code
-        else:
-            ego_code = b_code
-            opp_code = a_code
-
-        if ego_code is None:
-            # 행동 코드 없음 → 스킵
-            continue
-
-        # 매칭
-        pred_type, neg_a, neg_b, conf = matcher.match(
-            object_id=object_id,
-            place_id=place_id,
-            ego_progress_code=int(ego_code),
-            ego_is_a=ego_is_a,
-            opponent_progress_code=int(opp_code) if opp_code is not None else None,
-            ego_signal=None,  # Phase 5에서는 라벨 행동만 사용 (CV 신호 미사용)
-        )
-
         gt_a = sample.negligence_rate_a
         gt_b = sample.negligence_rate_b
         gt_type = v.get("traffic_accident_type")
 
+        if mode == "label":
+            # 라벨 행동 코드 직접 사용 (상한선)
+            a_code = v.get("vehicle_a_progress_info")
+            b_code = v.get("vehicle_b_progress_info")
+            ego_code = a_code if ego_is_a else b_code
+            opp_code = b_code if ego_is_a else a_code
+
+            if ego_code is None:
+                continue
+
+            pred_type, neg_a, neg_b, conf = matcher.match(
+                object_id=object_id,
+                place_id=place_id,
+                ego_progress_code=int(ego_code),
+                ego_is_a=ego_is_a,
+                opponent_progress_code=int(opp_code) if opp_code is not None else None,
+                ego_signal=None,
+            )
+            cv_features = None
+
+        else:
+            # CV feature 자동 추출
+            assert scorer is not None
+            cv_features = scorer.extract_features(sample.video_path)
+            pred_type, neg_a, neg_b, conf = matcher.match_by_cv(
+                object_id=object_id,
+                place_id=place_id,
+                ego_is_a=ego_is_a,
+                cv_features=cv_features,
+            )
+            ego_code = None
+            opp_code = None
+
         results.append({
             "sample_id": sample.video_name,
+            "mode": mode,
             "ego_is_a": ego_is_a,
             "gt_type": gt_type,
             "gt_negligence_a": gt_a,
             "gt_negligence_b": gt_b,
             "gt_object": object_id,
             "gt_place": place_id,
-            "ego_progress_code": ego_code,
-            "opp_progress_code": opp_code,
+            "cv_features": cv_features,
             "pred_type": pred_type,
             "pred_negligence_a": neg_a,
             "pred_negligence_b": neg_b,
@@ -325,8 +348,9 @@ def main() -> None:
 
     # Step 6: 저장
     print("\n[Step 6] 결과 저장 중...")
-    output_path = output_dir / "phase5_output.json"
-    eval_path = output_dir / "phase5_eval.json"
+    suffix = "cv" if mode == "cv" else "label"
+    output_path = output_dir / f"phase5_{suffix}_output.json"
+    eval_path = output_dir / f"phase5_{suffix}_eval.json"
 
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
@@ -337,11 +361,11 @@ def main() -> None:
     print(f"  ✓ {eval_path}")
 
     print("\n" + "=" * 70)
-    print("Phase 5 완료!")
+    print(f"Phase 5 완료! (mode={mode})")
     print("=" * 70)
 
     # Slurm 로그용 최종 출력
-    print("\n=== Phase 5 평가 결과 ===")
+    print(f"\n=== Phase 5 평가 결과 (mode={mode}) ===")
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
 
 

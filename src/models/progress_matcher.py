@@ -284,6 +284,144 @@ class ProgressMatcher:
 
         return score
 
+    def match_by_cv(
+        self,
+        object_id: int,
+        place_id: int,
+        ego_is_a: bool,
+        cv_features: Dict,
+    ) -> Tuple[Optional[int], int, int, float]:
+        """CV feature만으로 hierarchy leaf를 매칭하여 과실비율을 반환한다.
+
+        라벨 행동 코드 없이 영상에서 추출한 CV feature
+        (is_rear_end, signal_color, ego_motion_type, is_centerline_cross)만으로
+        object+place 후보 leaf들을 스코어링한다.
+
+        ego_is_a=True (촬영자=A):
+            - ego_slot = leaf["A"], opp_slot = leaf["B"]
+        ego_is_a=False (촬영자=B):
+            - ego_slot = leaf["B"], opp_slot = leaf["A"]
+
+        Args:
+            object_id: 사고 객체 코드 (0~3).
+            place_id: 사고 장소 코드 (0~14).
+            ego_is_a: True=촬영자A, False=촬영자B.
+            cv_features: FeatureScorer.extract_features() 반환 dict.
+                {
+                    "is_rear_end": bool,
+                    "signal_color": "red"|"green"|"yellow"|"none",
+                    "is_centerline_cross": bool,
+                    "ego_motion_type": "straight"|"lane_change"|"turning"|"unknown",
+                }
+
+        Returns:
+            (predicted_type, negligence_A, negligence_B, confidence) 튜플.
+            매칭 실패 시 (None, modal_A, modal_B, 0.0).
+        """
+        object_name = self.object_map.get(object_id)
+        place_name = self.place_map.get(place_id)
+        if not object_name or not place_name:
+            return None, 50, 50, 0.0
+
+        candidates = [
+            l for l in self.leaves
+            if l["object"] == object_name and l["place"] == place_name
+        ]
+        if not candidates:
+            return None, 50, 50, 0.0
+
+        is_intersection = place_id in _INTERSECTION_PLACE_IDS
+
+        scored = []
+        for leaf in candidates:
+            score = self._score_leaf_by_cv(
+                leaf=leaf,
+                ego_is_a=ego_is_a,
+                cv_features=cv_features,
+                is_intersection=is_intersection,
+            )
+            scored.append((score, leaf))
+
+        best_score, best_leaf = max(scored, key=lambda x: x[0])
+
+        if best_score <= 0.0:
+            neg_a, neg_b = self._modal_negligence(candidates)
+            return None, neg_a, neg_b, 0.0
+
+        predicted_type = int(best_leaf["type"])
+        neg_a = int(best_leaf["negligence_A"])
+        neg_b = int(best_leaf["negligence_B"])
+        # 최대 가능 점수 4.0 기준 정규화
+        confidence = round(min(1.0, best_score / 4.0), 4)
+
+        return predicted_type, neg_a, neg_b, confidence
+
+    def _score_leaf_by_cv(
+        self,
+        leaf: Dict,
+        ego_is_a: bool,
+        cv_features: Dict,
+        is_intersection: bool,
+    ) -> float:
+        """CV feature 기반으로 leaf 매칭 점수를 계산한다.
+
+        Args:
+            leaf: hierarchy leaf dict.
+            ego_is_a: True=자차가 A슬롯, False=자차가 B슬롯.
+            cv_features: extract_features() 반환 dict.
+            is_intersection: 교차로 여부 (신호 역추론 적용).
+
+        Returns:
+            매칭 점수 (0.0 이상).
+        """
+        ego_slot = leaf["A"] if ego_is_a else leaf["B"]
+        opp_slot = leaf["B"] if ego_is_a else leaf["A"]
+        score = 0.0
+
+        is_rear_end = cv_features.get("is_rear_end", False)
+        signal = cv_features.get("signal_color", "none")
+        motion = cv_features.get("ego_motion_type", "unknown")
+        centerline = cv_features.get("is_centerline_cross", False)
+
+        # 추돌: 자차가 후행 추돌한 경우
+        if is_rear_end:
+            if any(kw in ego_slot for kw in ["후행추돌", "추돌"]):
+                score += 2.0
+            if any(kw in opp_slot for kw in ["선행직진", "주정차", "선행"]):
+                score += 1.0
+
+        # 자차 신호
+        if signal == "red":
+            if "적색신호" in ego_slot:
+                score += 2.0
+        elif signal == "green":
+            if any(kw in ego_slot for kw in ["녹색신호", "녹색"]):
+                score += 2.0
+            # 교차로에서 자차 녹색 → 상대 적색 역추론
+            if is_intersection and "적색신호" in opp_slot:
+                score += 1.5
+        elif signal == "yellow":
+            if "황색신호" in ego_slot:
+                score += 1.5
+
+        # 자차 움직임
+        if motion == "straight":
+            if any(kw in ego_slot for kw in ["직진", "직진선진입", "직진후진입", "직진동시진입"]):
+                score += 1.0
+        elif motion == "lane_change":
+            if any(kw in ego_slot for kw in ["진로변경", "차로변경"]):
+                score += 1.5
+        elif motion == "turning":
+            if any(kw in ego_slot for kw in ["좌회전", "우회전", "유턴"]):
+                score += 1.0
+
+        # 상대차 중앙선 침범
+        if centerline:
+            if any(kw in opp_slot for kw in ["중앙선침범", "역주행", "중앙선을침범"]):
+                score += 2.0
+
+        return score
+
     @staticmethod
     def _modal_negligence(candidates: List[Dict]) -> Tuple[int, int]:
         """후보 leaf들의 negligence_A 최빈값을 반환한다.
