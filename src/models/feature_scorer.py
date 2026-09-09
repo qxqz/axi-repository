@@ -219,8 +219,12 @@ class FeatureScorer:
     # CV Feature 추출
     # ------------------------------------------------------------------
 
-    def _sample_frames(self, video_path: str, n: int = 30) -> List[np.ndarray]:
-        """영상에서 균등 간격으로 n개 프레임을 샘플링한다."""
+    def _sample_frames(self, video_path: str, n: int = 10) -> List[np.ndarray]:
+        """영상에서 균등 간격으로 n개 프레임을 샘플링한다.
+
+        seek 기반 랜덤 접근 대신 연속 read로 필요한 프레임만 추출하여 I/O를 줄인다.
+        프레임은 320px 너비로 리사이즈하여 이후 처리 속도를 높인다.
+        """
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             logger.warning(f"영상 열기 실패: {video_path}")
@@ -231,13 +235,21 @@ class FeatureScorer:
             cap.release()
             return []
 
-        indices = np.linspace(0, total - 1, min(n, total), dtype=int)
+        target_indices = set(np.linspace(0, total - 1, min(n, total), dtype=int).tolist())
         frames = []
-        for idx in indices:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+        idx = 0
+        while idx < total and len(frames) < n:
             ret, frame = cap.read()
-            if ret:
+            if not ret:
+                break
+            if idx in target_indices:
+                # 320px 너비로 리사이즈 (종횡비 유지)
+                h, w = frame.shape[:2]
+                new_w = 320
+                new_h = int(h * new_w / w)
+                frame = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
                 frames.append(frame)
+            idx += 1
         cap.release()
         return frames
 
@@ -380,10 +392,9 @@ class FeatureScorer:
         return left_detections >= max(1, len(target_results) * 0.3)
 
     def _detect_ego_motion(self, frames: List[np.ndarray]) -> str:
-        """Optical flow로 자차(카메라) 움직임을 추정한다.
+        """Sparse optical flow(Lucas-Kanade)로 자차 움직임을 추정한다.
 
-        연속 프레임 간 optical flow의 수평 편향도를 기반으로
-        직진/차로변경/회전을 구분한다.
+        Dense flow 대신 corner point tracking으로 수평 이동 편향을 빠르게 계산.
 
         Args:
             frames: 샘플링된 프레임 리스트.
@@ -391,36 +402,43 @@ class FeatureScorer:
         Returns:
             "straight" | "lane_change" | "turning" | "unknown"
         """
-        if len(frames) < 4:
+        if len(frames) < 3:
             return "unknown"
 
-        h_flows = []
-        gray_prev = cv2.cvtColor(frames[0], cv2.COLOR_BGR2GRAY)
+        lk_params = dict(
+            winSize=(15, 15),
+            maxLevel=2,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 10, 0.03),
+        )
+        feature_params = dict(maxCorners=50, qualityLevel=0.3, minDistance=7, blockSize=7)
 
-        for frame in frames[1: min(15, len(frames))]:
+        gray_prev = cv2.cvtColor(frames[0], cv2.COLOR_BGR2GRAY)
+        p0 = cv2.goodFeaturesToTrack(gray_prev, mask=None, **feature_params)
+        if p0 is None or len(p0) < 5:
+            return "unknown"
+
+        h_diffs = []
+        for frame in frames[1:]:
             gray_curr = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             try:
-                flow = cv2.calcOpticalFlowFarneback(
-                    gray_prev, gray_curr, None,
-                    pyr_scale=0.5, levels=3, winsize=15,
-                    iterations=3, poly_n=5, poly_sigma=1.2, flags=0,
-                )
-                # 수평 flow 평균 (양수=우, 음수=좌)
-                h, w = flow.shape[:2]
-                roi_flow = flow[int(h * 0.2): int(h * 0.8), int(w * 0.2): int(w * 0.8)]
-                mean_x = float(np.mean(roi_flow[..., 0]))
-                h_flows.append(mean_x)
+                p1, st, _ = cv2.calcOpticalFlowPyrLK(gray_prev, gray_curr, p0, None, **lk_params)
+                if p1 is None:
+                    break
+                good_old = p0[st == 1]
+                good_new = p1[st == 1]
+                if len(good_old) < 3:
+                    break
+                dx = float(np.mean(good_new[:, 0] - good_old[:, 0]))
+                h_diffs.append(dx)
+                gray_prev = gray_curr
+                p0 = good_new.reshape(-1, 1, 2)
             except Exception:
-                pass
-            gray_prev = gray_curr
+                break
 
-        if not h_flows:
+        if not h_diffs:
             return "unknown"
 
-        mean_h = float(np.mean(h_flows))
-        std_h = float(np.std(h_flows))
-
-        # 수평 편향이 큰 경우 차로변경 또는 회전
+        mean_h = float(np.mean(h_diffs))
         if abs(mean_h) < 2.0:
             return "straight"
         elif abs(mean_h) < 6.0:
