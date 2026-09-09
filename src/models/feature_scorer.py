@@ -125,7 +125,7 @@ class FeatureScorer:
         if not frames:
             return self._default_features()
 
-        # 640px 리사이즈 프레임: 모든 CV 처리에 사용 (속도 최적화)
+        # 640px 리사이즈 프레임: YOLO + 모든 CV 처리에 사용
         resized_frames = []
         for f in frames:
             h, w = f.shape[:2]
@@ -133,10 +133,12 @@ class FeatureScorer:
             new_h = int(h * new_w / w)
             resized_frames.append(cv2.resize(f, (new_w, new_h), interpolation=cv2.INTER_LINEAR))
 
-        # YOLO 없이 OpenCV만으로 빠르게 처리
-        is_rear_end = self._detect_rear_end_cv(resized_frames)
+        # YOLO 배치 inference (640px 기준): 한 번만 실행
+        yolo_results = self._run_yolo_batch_resized(resized_frames)
+
+        is_rear_end = self._detect_rear_end_from_results(frames, yolo_results)
         signal_color = self._detect_signal_color(resized_frames)
-        is_centerline_cross = self._detect_centerline_cross_cv(resized_frames)
+        is_centerline_cross = self._detect_centerline_cross_from_results(frames, yolo_results)
         ego_motion_type = self._detect_ego_motion(resized_frames)
 
         return {
