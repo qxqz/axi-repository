@@ -212,9 +212,10 @@ class FeatureScorer:
         if best_leaf is None:
             return None, 50, 50, 0.0
 
-        # 매칭된 feature가 아무것도 없으면 (score=0) → 예측 신뢰도 없음, 중립 반환
+        # 매칭된 feature가 아무것도 없으면 (score=0) → object+place 내 최빈 negligence 반환
         if best_score <= 0.0:
-            return None, 50, 50, 0.0
+            modal_a, modal_b = self._modal_negligence(place_node)
+            return None, modal_a, modal_b, 0.0
 
         negligence_a = int(best_leaf.get("negligence_A", 50))
         negligence_b = int(best_leaf.get("negligence_B", 50))
@@ -347,19 +348,19 @@ class FeatureScorer:
                 )
                 for cnt in contours:
                     area = cv2.contourArea(cnt)
-                    if area < 150:
+                    if area < 50:
                         continue
                     perimeter = cv2.arcLength(cnt, True)
                     if perimeter == 0:
                         continue
                     circularity = 4 * np.pi * area / (perimeter ** 2)
-                    # 원형도 0.4 이상 + 면적 150~5000px (너무 크면 신호등 아님)
-                    if circularity >= 0.4 and area <= 5000:
+                    # 원형도 0.25 이상 + 면적 50~8000px
+                    if circularity >= 0.25 and area <= 8000:
                         color_votes[color] += 1
                         break
 
         max_votes = max(color_votes.values())
-        if max_votes < 3:  # 최소 3개 프레임에서 일관되게 감지되어야 신뢰
+        if max_votes < 2:  # 최소 2개 프레임에서 감지되어야 신뢰
             return "none"
         return max(color_votes, key=lambda k: color_votes[k])
 
@@ -490,6 +491,31 @@ class FeatureScorer:
                 score += rule["score"]
 
         return score
+
+    @staticmethod
+    def _modal_negligence(place_node: Dict) -> Tuple[int, int]:
+        """place_node 내 모든 leaf의 negligence_A 최빈값을 반환한다.
+
+        feature 매칭 실패 시 50/50 대신 해당 object+place 분포 기반으로 예측.
+
+        Args:
+            place_node: hierarchy의 {feature: {leaf_key: leaf_dict}} 노드.
+
+        Returns:
+            (modal_negligence_A, modal_negligence_B) 튜플.
+        """
+        from collections import Counter
+        counts: Counter = Counter()
+        for feature_node in place_node.values():
+            if not isinstance(feature_node, dict):
+                continue
+            for leaf in feature_node.values():
+                if isinstance(leaf, dict) and "negligence_A" in leaf:
+                    counts[int(leaf["negligence_A"])] += 1
+        if not counts:
+            return 50, 50
+        modal_a = counts.most_common(1)[0][0]
+        return modal_a, 100 - modal_a
 
     @staticmethod
     def _default_features() -> Dict:
