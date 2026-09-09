@@ -125,7 +125,7 @@ class FeatureScorer:
         if not frames:
             return self._default_features()
 
-        # 640px 리사이즈 프레임: signal_color, ego_motion에도 사용 (속도 최적화)
+        # 640px 리사이즈 프레임: 모든 CV 처리에 사용 (속도 최적화)
         resized_frames = []
         for f in frames:
             h, w = f.shape[:2]
@@ -133,12 +133,10 @@ class FeatureScorer:
             new_h = int(h * new_w / w)
             resized_frames.append(cv2.resize(f, (new_w, new_h), interpolation=cv2.INTER_LINEAR))
 
-        # YOLO 배치 inference: resized_frames로 한 번만 실행
-        yolo_results = self._run_yolo_batch_resized(resized_frames)
-
-        is_rear_end = self._detect_rear_end_from_results(frames, yolo_results)
+        # YOLO 없이 OpenCV만으로 빠르게 처리
+        is_rear_end = self._detect_rear_end_cv(resized_frames)
         signal_color = self._detect_signal_color(resized_frames)
-        is_centerline_cross = self._detect_centerline_cross_from_results(frames, yolo_results)
+        is_centerline_cross = self._detect_centerline_cross_cv(resized_frames)
         ego_motion_type = self._detect_ego_motion(resized_frames)
 
         return {
@@ -147,6 +145,78 @@ class FeatureScorer:
             "is_centerline_cross": is_centerline_cross,
             "ego_motion_type": ego_motion_type,
         }
+
+    def _detect_rear_end_cv(self, frames: List[np.ndarray]) -> bool:
+        """OpenCV만으로 전방 차량 급접근(추돌) 여부를 판단한다.
+
+        전반부 vs 후반부 프레임의 전방 중앙 ROI 내 밝기 변화(엣지 밀도)를
+        비교하여 차량이 급격히 가까워지면 추돌로 판단한다.
+
+        Args:
+            frames: 640px 리사이즈 프레임 리스트.
+
+        Returns:
+            추돌 여부.
+        """
+        if len(frames) < 4:
+            return False
+
+        h, w = frames[0].shape[:2]
+        roi_x1, roi_x2 = int(w * 0.25), int(w * 0.75)
+        roi_y1, roi_y2 = int(h * 0.10), int(h * 0.65)
+
+        def roi_edge_density(frame: np.ndarray) -> float:
+            roi = frame[roi_y1:roi_y2, roi_x1:roi_x2]
+            gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+            edges = cv2.Canny(gray, 50, 150)
+            return float(np.mean(edges))
+
+        n = len(frames)
+        early = [roi_edge_density(frames[i]) for i in range(n // 3)]
+        late = [roi_edge_density(frames[i]) for i in range(n * 2 // 3, n)]
+
+        early_mean = float(np.mean(early)) if early else 0.0
+        late_mean = float(np.mean(late)) if late else 0.0
+
+        # 후반부 엣지 밀도가 전반부의 1.8배 이상이면 차량 접근
+        return late_mean > early_mean * 1.8 and late_mean > 5.0
+
+    def _detect_centerline_cross_cv(self, frames: List[np.ndarray]) -> bool:
+        """OpenCV만으로 중앙선 침범(역방향 차량) 여부를 판단한다.
+
+        화면 왼쪽 상단 영역에서 움직이는 밝은 객체(차량)를 감지.
+        프레임 간 차이로 움직임을 추출하여 역방향 진입을 탐지한다.
+
+        Args:
+            frames: 640px 리사이즈 프레임 리스트.
+
+        Returns:
+            중앙선 침범 가능성 여부.
+        """
+        if len(frames) < 3:
+            return False
+
+        h, w = frames[0].shape[:2]
+        # 왼쪽 상단 ROI: x 0~50%, y 10~55%
+        lx1, lx2 = 0, w // 2
+        ly1, ly2 = int(h * 0.10), int(h * 0.55)
+
+        motion_frames = 0
+        target = frames[: len(frames) // 2 + 1]
+
+        for i in range(1, len(target)):
+            prev_gray = cv2.cvtColor(target[i - 1], cv2.COLOR_BGR2GRAY)
+            curr_gray = cv2.cvtColor(target[i], cv2.COLOR_BGR2GRAY)
+            diff = cv2.absdiff(
+                prev_gray[ly1:ly2, lx1:lx2],
+                curr_gray[ly1:ly2, lx1:lx2],
+            )
+            _, thresh = cv2.threshold(diff, 25, 255, cv2.THRESH_BINARY)
+            motion_ratio = float(np.mean(thresh)) / 255.0
+            if motion_ratio > 0.02:  # 2% 이상 픽셀 변화
+                motion_frames += 1
+
+        return motion_frames >= max(1, len(target) * 0.4)
 
     def _run_yolo_batch_resized(self, resized_frames: List[np.ndarray]) -> List:
         """이미 640px로 리사이즈된 프레임들로 YOLO 배치 inference를 실행한다.
