@@ -108,6 +108,8 @@ class FeatureScorer:
     def extract_features(self, video_path: str) -> Dict:
         """영상에서 binary feature를 추출한다.
 
+        YOLO inference는 모든 프레임에 대해 배치로 한 번만 실행하여 속도를 최적화한다.
+
         Args:
             video_path: 입력 영상 파일 경로.
 
@@ -119,13 +121,16 @@ class FeatureScorer:
                 "ego_motion_type": "straight"|"lane_change"|"turning"|"unknown",
             }
         """
-        frames = self._sample_frames(video_path, n=30)
+        frames = self._sample_frames(video_path, n=10)
         if not frames:
             return self._default_features()
 
-        is_rear_end = self._detect_rear_end(frames)
+        # YOLO 배치 inference: 모든 프레임에 대해 한 번만 실행
+        yolo_results = self._run_yolo_batch(frames)
+
+        is_rear_end = self._detect_rear_end_from_results(frames, yolo_results)
         signal_color = self._detect_signal_color(frames)
-        is_centerline_cross = self._detect_centerline_cross(frames)
+        is_centerline_cross = self._detect_centerline_cross_from_results(frames, yolo_results)
         ego_motion_type = self._detect_ego_motion(frames)
 
         return {
@@ -134,6 +139,24 @@ class FeatureScorer:
             "is_centerline_cross": is_centerline_cross,
             "ego_motion_type": ego_motion_type,
         }
+
+    def _run_yolo_batch(self, frames: List[np.ndarray]) -> List:
+        """모든 프레임에 대해 YOLO inference를 배치로 실행한다.
+
+        Args:
+            frames: 샘플링된 프레임 리스트.
+
+        Returns:
+            YOLO results 리스트 (프레임별). YOLO 없으면 빈 리스트.
+        """
+        if self.yolo_model is None or not frames:
+            return []
+        try:
+            results = self.yolo_model(frames, verbose=False, conf=self.conf_threshold)
+            return results
+        except Exception as e:
+            logger.warning(f"YOLO 배치 추론 실패: {e}")
+            return []
 
     def predict(
         self,
@@ -218,63 +241,45 @@ class FeatureScorer:
         cap.release()
         return frames
 
-    def _detect_rear_end(self, frames: List[np.ndarray]) -> bool:
-        """전방 차량 bbox 크기가 급격히 커지면 추돌(접근) 상황으로 판단한다.
-
-        단순히 전방 중앙에 차량이 있는 것만으로는 추돌로 보지 않고,
-        영상 후반부로 갈수록 bbox 면적이 유의미하게 증가해야 추돌로 판단한다.
-        YOLOv8 없으면 False 반환.
+    def _detect_rear_end_from_results(self, frames: List[np.ndarray], yolo_results: List) -> bool:
+        """YOLO 결과를 받아 전방 차량 bbox 크기 급증 여부로 추돌 판단한다.
 
         Args:
             frames: 샘플링된 프레임 리스트.
+            yolo_results: _run_yolo_batch() 반환값.
 
         Returns:
             추돌(급접근) 여부.
         """
-        if self.yolo_model is None:
+        if not yolo_results or len(frames) < 4:
             return False
 
         h, w = frames[0].shape[:2]
         roi_x1, roi_x2 = int(w * 0.25), int(w * 0.75)
         roi_y1, roi_y2 = int(h * 0.10), int(h * 0.65)
+        frame_area = float(h * w)
 
-        def get_max_center_bbox_area(frame: np.ndarray) -> float:
-            """프레임에서 전방 중앙 ROI 내 최대 차량 bbox 면적을 반환한다."""
+        def get_max_area(result) -> float:
+            best = 0.0
             try:
-                results = self.yolo_model(frame, verbose=False, conf=self.conf_threshold)
-                best_area = 0.0
-                for box in results[0].boxes:
-                    cls_id = int(box.cls[0])
-                    if cls_id not in VEHICLE_CLASSES:
+                for box in result.boxes:
+                    if int(box.cls[0]) not in VEHICLE_CLASSES:
                         continue
                     x1, y1, x2, y2 = map(int, box.xyxy[0])
                     cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                     if roi_x1 <= cx <= roi_x2 and roi_y1 <= cy <= roi_y2:
-                        area = float((x2 - x1) * (y2 - y1))
-                        best_area = max(best_area, area)
-                return best_area
+                        best = max(best, float((x2 - x1) * (y2 - y1)))
             except Exception:
-                return 0.0
+                pass
+            return best
 
-        n = len(frames)
-        if n < 4:
-            return False
+        n = len(yolo_results)
+        early_max = max((get_max_area(yolo_results[i]) for i in range(n // 3)), default=0.0)
+        late_max = max((get_max_area(yolo_results[i]) for i in range(n * 2 // 3, n)), default=0.0)
 
-        # 전반부(초반 1/3) vs 후반부(마지막 1/3) bbox 면적 비교
-        early_frames = frames[: n // 3]
-        late_frames = frames[n * 2 // 3:]
-
-        early_areas = [get_max_center_bbox_area(f) for f in early_frames]
-        late_areas = [get_max_center_bbox_area(f) for f in late_frames]
-
-        early_max = max(early_areas) if early_areas else 0.0
-        late_max = max(late_areas) if late_areas else 0.0
-
-        # 후반부 bbox가 전반부보다 2.5배 이상 크고, 절대 크기도 의미 있어야 추돌
-        frame_area = float(h * w)
         return (
             late_max > early_max * 2.5
-            and late_max > frame_area * 0.04  # 전체 프레임의 4% 이상
+            and late_max > frame_area * 0.04
         )
 
     def _detect_signal_color(self, frames: List[np.ndarray]) -> str:
@@ -338,44 +343,41 @@ class FeatureScorer:
             return "none"
         return max(color_votes, key=lambda k: color_votes[k])
 
-    def _detect_centerline_cross(self, frames: List[np.ndarray]) -> bool:
-        """상대방 차량이 화면 왼쪽(반대 차로)에서 진입하면 중앙선 침범으로 판단한다.
-
-        YOLOv8로 감지된 상대차 bbox 중심이 프레임 중심 왼쪽 + 상단에 있으면
-        역방향 진입(중앙선 침범) 가능성 있음.
+    def _detect_centerline_cross_from_results(
+        self, frames: List[np.ndarray], yolo_results: List
+    ) -> bool:
+        """YOLO 결과를 받아 화면 왼쪽 상단 차량 진입 여부로 중앙선 침범 판단.
 
         Args:
             frames: 샘플링된 프레임 리스트.
+            yolo_results: _run_yolo_batch() 반환값.
 
         Returns:
             중앙선 침범 가능성 여부.
         """
-        if self.yolo_model is None:
+        if not yolo_results or not frames:
             return False
 
+        h, w = frames[0].shape[:2]
+        center_x = w // 2
         left_detections = 0
-        target_frames = frames[: len(frames) // 2 + 1]
+        # 전반부 프레임만 사용
+        target_results = yolo_results[: len(yolo_results) // 2 + 1]
 
-        for frame in target_frames:
-            h, w = frame.shape[:2]
-            center_x = w // 2
-
+        for result in target_results:
             try:
-                results = self.yolo_model(frame, verbose=False, conf=self.conf_threshold)
-                for box in results[0].boxes:
-                    cls_id = int(box.cls[0])
-                    if cls_id not in VEHICLE_CLASSES:
+                for box in result.boxes:
+                    if int(box.cls[0]) not in VEHICLE_CLASSES:
                         continue
                     x1, y1, x2, y2 = map(int, box.xyxy[0])
                     cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                    # 화면 왼쪽 절반 + 상단 절반에서 접근하는 차량
                     if cx < center_x and cy < int(h * 0.5):
                         left_detections += 1
                         break
             except Exception:
                 continue
 
-        return left_detections >= max(1, len(target_frames) * 0.3)
+        return left_detections >= max(1, len(target_results) * 0.3)
 
     def _detect_ego_motion(self, frames: List[np.ndarray]) -> str:
         """Optical flow로 자차(카메라) 움직임을 추정한다.
