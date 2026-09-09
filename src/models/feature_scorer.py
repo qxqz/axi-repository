@@ -141,7 +141,11 @@ class FeatureScorer:
         }
 
     def _run_yolo_batch(self, frames: List[np.ndarray]) -> List:
-        """모든 프레임에 대해 YOLO inference를 배치로 실행한다.
+        """모든 프레임을 640px로 리사이즈 후 YOLO 배치 inference를 실행한다.
+
+        원본 프레임(1920×1080 등)을 그대로 넣으면 매우 느리므로
+        YOLO 입력 전에만 640px로 리사이즈하여 속도를 높인다.
+        bbox 좌표는 리사이즈된 해상도 기준임에 주의.
 
         Args:
             frames: 샘플링된 프레임 리스트.
@@ -152,7 +156,13 @@ class FeatureScorer:
         if self.yolo_model is None or not frames:
             return []
         try:
-            results = self.yolo_model(frames, verbose=False, conf=self.conf_threshold)
+            resized = []
+            for f in frames:
+                h, w = f.shape[:2]
+                new_w = 640
+                new_h = int(h * new_w / w)
+                resized.append(cv2.resize(f, (new_w, new_h), interpolation=cv2.INTER_LINEAR))
+            results = self.yolo_model(resized, verbose=False, conf=self.conf_threshold)
             return results
         except Exception as e:
             logger.warning(f"YOLO 배치 추론 실패: {e}")
@@ -243,11 +253,6 @@ class FeatureScorer:
             if not ret:
                 break
             if idx in target_indices:
-                # 320px 너비로 리사이즈 (종횡비 유지)
-                h, w = frame.shape[:2]
-                new_w = 320
-                new_h = int(h * new_w / w)
-                frame = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
                 frames.append(frame)
             idx += 1
         cap.release()
