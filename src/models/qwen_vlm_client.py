@@ -54,9 +54,7 @@ class QwenVLMClient:
                 device_map=device_map,
                 trust_remote_code=True,
             )
-            self.device = (
-                "cuda" if torch.cuda.is_available() else "cpu"
-            )
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
             print(f"[VLM] 모델 로드 완료 (device: {self.device})")
         except Exception as e:
             raise RuntimeError(f"Qwen2.5-VL 모델 로드 실패: {str(e)}")
@@ -71,39 +69,57 @@ class QwenVLMClient:
     ) -> str:
         """이미지(들)과 텍스트 프롬프트로부터 텍스트를 생성한다.
 
-        프레임은 base64 문자열 또는 PIL Image 중 하나로 제공되어야 한다.
+        Qwen2.5-VL 공식 API(apply_chat_template + process_vision_info)를 사용한다.
 
         Args:
-            prompt: 텍스트 프롬프트. 예: "다음 이미지를 설명해주세요."
+            prompt: 텍스트 프롬프트.
             frames_b64: base64 인코딩된 JPEG 문자열 리스트 (선택).
             frames_pil: PIL Image 객체 리스트 (선택).
             max_new_tokens: 최대 생성 토큰 수.
             temperature: 샘플링 온도 (낮을수록 결정적).
 
         Returns:
-            생성된 텍스트.
+            생성된 텍스트 (입력 프롬프트 제외한 새 토큰만).
 
         Raises:
             ValueError: 프레임이 제공되지 않은 경우.
             RuntimeError: 생성 실패 시.
         """
+        from qwen_vl_utils import process_vision_info
+
         if frames_b64 is None and frames_pil is None:
             raise ValueError("frames_b64 또는 frames_pil 중 하나는 반드시 제공되어야 합니다")
 
         # PIL 이미지로 변환
-        images = []
+        images: List[Image.Image] = []
         if frames_b64:
             images.extend(self._base64_to_pil_batch(frames_b64))
         if frames_pil:
             images.extend(frames_pil)
 
-        # 프롬프트 구성 (Qwen2.5-VL 포맷)
-        formatted_prompt = self._format_prompt(prompt, len(images))
+        # Qwen2.5-VL 공식 메시지 포맷 구성
+        content = []
+        for img in images:
+            content.append({"type": "image", "image": img})
+        content.append({"type": "text", "text": prompt})
+
+        messages = [{"role": "user", "content": content}]
 
         try:
+            # apply_chat_template으로 텍스트 구성
+            text = self.processor.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+            )
+
+            # process_vision_info로 이미지 처리
+            image_inputs, video_inputs = process_vision_info(messages)
+
             inputs = self.processor(
-                text=formatted_prompt,
-                images=images,
+                text=[text],
+                images=image_inputs,
+                videos=video_inputs,
                 padding=True,
                 return_tensors="pt",
             ).to(self.device)
@@ -116,8 +132,11 @@ class QwenVLMClient:
                     do_sample=temperature > 0.0,
                 )
 
+            # 입력 토큰을 제외하고 새로 생성된 토큰만 디코딩
+            input_len = inputs["input_ids"].shape[1]
+            new_token_ids = output_ids[:, input_len:]
             response = self.processor.batch_decode(
-                output_ids,
+                new_token_ids,
                 skip_special_tokens=True,
             )[0]
 
@@ -126,40 +145,14 @@ class QwenVLMClient:
             raise RuntimeError(f"Qwen2.5-VL 생성 실패: {str(e)}")
 
     @staticmethod
-    def _format_prompt(prompt: str, num_images: int) -> str:
-        """Qwen2.5-VL 형식의 프롬프트를 구성한다.
-
-        Args:
-            prompt: 사용자 프롬프트.
-            num_images: 이미지 개수.
-
-        Returns:
-            포맷된 프롬프트 문자열.
-        """
-        # Qwen2.5-VL은 <image> 토큰을 통해 이미지를 지정
-        image_tokens = "".join(f"<image_{i + 1}>" for i in range(num_images))
-        return f"{image_tokens}\n{prompt}"
-
-    @staticmethod
     def _base64_to_pil(b64_str: str) -> Image.Image:
-        """base64 문자열을 PIL Image로 변환한다.
-
-        Args:
-            b64_str: base64 인코딩된 JPEG 문자열.
-
-        Returns:
-            PIL Image 객체.
-
-        Raises:
-            ValueError: 디코딩 실패 시.
-        """
+        """base64 문자열을 PIL Image로 변환한다."""
         import base64
         from io import BytesIO
 
         try:
             img_bytes = base64.b64decode(b64_str)
-            img = Image.open(BytesIO(img_bytes))
-            return img
+            return Image.open(BytesIO(img_bytes))
         except Exception as e:
             raise ValueError(f"base64 디코딩 실패: {str(e)}")
 
@@ -168,12 +161,6 @@ class QwenVLMClient:
         """base64 문자열 리스트를 PIL Image 리스트로 변환한다.
 
         디코딩 실패한 항목은 제외한다.
-
-        Args:
-            b64_list: base64 문자열 리스트.
-
-        Returns:
-            PIL Image 리스트.
         """
         images = []
         for b64_str in b64_list:
