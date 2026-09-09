@@ -219,32 +219,30 @@ class FeatureScorer:
         return frames
 
     def _detect_rear_end(self, frames: List[np.ndarray]) -> bool:
-        """상대차가 전방 중앙에 있으면 추돌 상황으로 판단한다.
+        """전방 차량 bbox 크기가 급격히 커지면 추돌(접근) 상황으로 판단한다.
 
-        YOLOv8로 차량 bbox 감지 → 프레임 상단 중앙에 차량이 있으면 추돌.
+        단순히 전방 중앙에 차량이 있는 것만으로는 추돌로 보지 않고,
+        영상 후반부로 갈수록 bbox 면적이 유의미하게 증가해야 추돌로 판단한다.
         YOLOv8 없으면 False 반환.
 
         Args:
             frames: 샘플링된 프레임 리스트.
 
         Returns:
-            추돌 여부.
+            추돌(급접근) 여부.
         """
         if self.yolo_model is None:
             return False
 
-        # 후반부 프레임(충돌 직전)에서 판단
-        target_frames = frames[len(frames) // 2:]
-        center_detections = 0
+        h, w = frames[0].shape[:2]
+        roi_x1, roi_x2 = int(w * 0.25), int(w * 0.75)
+        roi_y1, roi_y2 = int(h * 0.10), int(h * 0.65)
 
-        for frame in target_frames:
-            h, w = frame.shape[:2]
-            # 전방 중앙 ROI: x 25~75%, y 10~60%
-            roi_x1, roi_x2 = int(w * 0.25), int(w * 0.75)
-            roi_y1, roi_y2 = int(h * 0.10), int(h * 0.60)
-
+        def get_max_center_bbox_area(frame: np.ndarray) -> float:
+            """프레임에서 전방 중앙 ROI 내 최대 차량 bbox 면적을 반환한다."""
             try:
                 results = self.yolo_model(frame, verbose=False, conf=self.conf_threshold)
+                best_area = 0.0
                 for box in results[0].boxes:
                     cls_id = int(box.cls[0])
                     if cls_id not in VEHICLE_CLASSES:
@@ -252,13 +250,32 @@ class FeatureScorer:
                     x1, y1, x2, y2 = map(int, box.xyxy[0])
                     cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
                     if roi_x1 <= cx <= roi_x2 and roi_y1 <= cy <= roi_y2:
-                        center_detections += 1
-                        break
+                        area = float((x2 - x1) * (y2 - y1))
+                        best_area = max(best_area, area)
+                return best_area
             except Exception:
-                continue
+                return 0.0
 
-        # 후반부 프레임의 40% 이상에서 전방 중앙에 차량 감지 → 추돌
-        return center_detections >= max(1, len(target_frames) * 0.4)
+        n = len(frames)
+        if n < 4:
+            return False
+
+        # 전반부(초반 1/3) vs 후반부(마지막 1/3) bbox 면적 비교
+        early_frames = frames[: n // 3]
+        late_frames = frames[n * 2 // 3:]
+
+        early_areas = [get_max_center_bbox_area(f) for f in early_frames]
+        late_areas = [get_max_center_bbox_area(f) for f in late_frames]
+
+        early_max = max(early_areas) if early_areas else 0.0
+        late_max = max(late_areas) if late_areas else 0.0
+
+        # 후반부 bbox가 전반부보다 2.5배 이상 크고, 절대 크기도 의미 있어야 추돌
+        frame_area = float(h * w)
+        return (
+            late_max > early_max * 2.5
+            and late_max > frame_area * 0.04  # 전체 프레임의 4% 이상
+        )
 
     def _detect_signal_color(self, frames: List[np.ndarray]) -> str:
         """신호등 색상을 감지한다.
