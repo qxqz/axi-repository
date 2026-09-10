@@ -95,20 +95,23 @@ class LeafClassifier(nn.Module):
     ) -> torch.Tensor:
         """그룹별 유효 leaf 마스크 텐서를 생성한다.
 
+        group_to_leaves의 값은 global_leaf_idx 리스트이지만,
+        마스크는 local_leaf_idx(0부터 순서대로) 기준으로 구성한다.
+        즉 group gid에 N개의 leaf가 있으면 masks[gid, 0:N] = True.
+
         Args:
             num_groups: 전체 그룹 수.
             max_leaves: 최대 leaf 수.
-            group_to_leaves: group_id → local_leaf_idx 리스트.
+            group_to_leaves: group_id → global_leaf_idx 리스트.
 
         Returns:
             (num_groups, max_leaves) bool 텐서.
-            True: 해당 위치가 유효한 leaf.
+            True: 해당 local 위치가 유효한 leaf.
         """
         masks = torch.zeros(num_groups, max_leaves, dtype=torch.bool)
-        for gid, local_idxs in group_to_leaves.items():
-            for local_idx in local_idxs:
-                if local_idx < max_leaves:
-                    masks[gid, local_idx] = True
+        for gid, global_idxs in group_to_leaves.items():
+            n_local = len(global_idxs)  # local_idx는 0 ~ n_local-1
+            masks[gid, :n_local] = True
         return masks
 
     def encode_frames(self, frames: torch.Tensor) -> torch.Tensor:
