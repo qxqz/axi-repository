@@ -29,11 +29,14 @@ git pull origin main
 
 echo ""
 echo "======== Running Phase 6 Train (전체, 30 epoch) ========"
+# OOM 방지: batch=4 + grad_accum=2 (effective batch=8 유지)
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
 python -u src/phase6_train_classifier.py \
     --config configs/base.yaml \
     --output-dir "${REPO_ROOT}/outputs" \
     --epochs 30 \
-    --batch-size 8 \
+    --batch-size 4 \
+    --grad-accum 2 \
     --lr 3e-4
 
 EXIT_CODE=$?

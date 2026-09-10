@@ -68,6 +68,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--checkpoint", default=None, help="재개할 체크포인트 경로")
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--grad-accum", type=int, default=1, help="gradient accumulation steps")
     parser.add_argument("--lr", type=float, default=3e-4)
     return parser.parse_args()
 
@@ -113,9 +114,10 @@ def train_one_epoch(
     model: LeafClassifier,
     loader: DataLoader,
     optimizer: optim.Optimizer,
-    criterion: FocalLoss,
+    criterion,
     device: torch.device,
     epoch: int,
+    grad_accum: int = 1,
 ) -> float:
     """한 epoch 학습을 수행한다.
 
@@ -126,6 +128,7 @@ def train_one_epoch(
         criterion: 손실 함수.
         device: 학습 디바이스.
         epoch: 현재 epoch 번호 (로깅용).
+        grad_accum: gradient accumulation steps.
 
     Returns:
         평균 손실값.
@@ -133,27 +136,29 @@ def train_one_epoch(
     model.train()
     total_loss = 0.0
     n_batches = len(loader)
+    optimizer.zero_grad()
 
     for batch_idx, (frames, group_ids, leaf_idxs, neg_a, neg_b) in enumerate(loader):
         frames = frames.to(device)
         group_ids = group_ids.to(device)
         leaf_idxs = leaf_idxs.to(device)
 
-        optimizer.zero_grad()
         logits = model(frames, group_ids)
-        loss = criterion(logits, leaf_idxs)
+        loss = criterion(logits, leaf_idxs) / grad_accum
         loss.backward()
 
-        # gradient clipping
-        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-        optimizer.step()
+        total_loss += loss.item() * grad_accum
 
-        total_loss += loss.item()
+        # grad_accum 스텝마다 또는 마지막 배치에서 optimizer step
+        if (batch_idx + 1) % grad_accum == 0 or (batch_idx + 1) == n_batches:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
+            optimizer.zero_grad()
 
         if (batch_idx + 1) % max(1, n_batches // 5) == 0:
             logger.info(
                 f"  Epoch {epoch} [{batch_idx+1}/{n_batches}] "
-                f"loss={loss.item():.4f}"
+                f"loss={loss.item() * grad_accum:.4f}"
             )
 
     return total_loss / n_batches
@@ -387,7 +392,8 @@ def main() -> None:
             logger.info(f"  [Epoch {epoch}] Backbone unfreeze (lr=3e-5 추가)")
 
         train_loss = train_one_epoch(
-            model, train_loader, optimizer, criterion, device, epoch
+            model, train_loader, optimizer, criterion, device, epoch,
+            grad_accum=args.grad_accum,
         )
         val_metrics = evaluate(model, val_loader, leaves, index_info, device)
         scheduler.step()
