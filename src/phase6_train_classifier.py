@@ -33,7 +33,7 @@ from src.data.video_dataset import (
     compute_sample_weights,
     filter_valid_samples,
 )
-from src.models.focal_loss import FocalLoss, build_focal_loss
+from src.models.focal_loss import FocalLoss, build_focal_loss  # noqa: F401 (향후 활용)
 from src.models.leaf_classifier import LeafClassifier
 from src.models.progress_matcher import ProgressMatcher
 
@@ -339,11 +339,9 @@ def main() -> None:
     print(f"  ✓ 전체 파라미터: {total_params:,} / 학습 가능: {trainable:,}")
 
     # ── 8. 손실 함수 & 옵티마이저 ────────────────────────────────────────────
-    criterion = build_focal_loss(
-        train_items,
-        num_classes=index_info["max_leaves_per_group"],
-        gamma=2.0,
-    ).to(device)  # alpha buffer도 device로 이동
+    # 단순 CrossEntropyLoss 사용 (마스킹된 -1e9 위치는 softmax에서 0이 됨)
+    # ignore_index 불필요: 유효한 local_leaf_idx만 label로 들어옴
+    criterion = torch.nn.CrossEntropyLoss().to(device)
 
     epochs = args.epochs or (3 if args.debug else 30)
     freeze_epochs = 1 if args.debug else 5
