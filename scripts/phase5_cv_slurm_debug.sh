@@ -15,7 +15,7 @@ echo "Node: $(hostname)"
 echo "Time: $(date)"
 
 source /data/$USER/anaconda3/bin/activate
-conda activate axi
+conda activate axi2
 
 REPO_ROOT=/data/cyclamen/repos/202609
 LOCAL_ROOT=/local_datasets/$USER/202609
