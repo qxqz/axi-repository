@@ -343,20 +343,22 @@ def main() -> None:
         train_items,
         num_classes=index_info["max_leaves_per_group"],
         gamma=2.0,
-    )
-
-    # Phase 1: backbone freeze
-    model.freeze_backbone()
-    optimizer = optim.AdamW(
-        filter(lambda p: p.requires_grad, model.parameters()),
-        lr=1e-3,
-        weight_decay=1e-4,
-    )
+    ).to(device)  # alpha buffer도 device로 이동
 
     epochs = args.epochs or (3 if args.debug else 30)
     freeze_epochs = 1 if args.debug else 5
+
+    # Phase 1: backbone freeze, head만 학습
+    model.freeze_backbone()
+    optimizer = optim.AdamW(
+        [
+            {"params": model.group_embed.parameters(), "lr": 1e-3},
+            {"params": model.head.parameters(), "lr": 1e-3},
+        ],
+        weight_decay=1e-4,
+    )
     scheduler = optim.lr_scheduler.CosineAnnealingLR(
-        optimizer, T_max=max(1, epochs - freeze_epochs)
+        optimizer, T_max=max(1, epochs)
     )
 
     # 체크포인트 재개
@@ -366,7 +368,7 @@ def main() -> None:
     patience = 5
 
     if args.checkpoint:
-        ckpt = torch.load(args.checkpoint, map_location=device)
+        ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model"])
         start_epoch = ckpt.get("epoch", 1) + 1
         best_mae = ckpt.get("best_mae", float("inf"))
@@ -377,21 +379,14 @@ def main() -> None:
     history = []
 
     for epoch in range(start_epoch, epochs + 1):
-        # Phase 2: backbone unfreeze
+        # Phase 2: backbone unfreeze (freeze_epochs 이후 한 번만)
         if epoch == freeze_epochs + 1:
             model.unfreeze_backbone()
-            optimizer = optim.AdamW(
-                [
-                    {"params": model.backbone.parameters(), "lr": 3e-5},
-                    {"params": model.group_embed.parameters(), "lr": args.lr},
-                    {"params": model.head.parameters(), "lr": args.lr},
-                ],
-                weight_decay=1e-4,
+            # 기존 optimizer의 param_group에 backbone 추가
+            optimizer.add_param_group(
+                {"params": model.backbone.parameters(), "lr": 3e-5}
             )
-            scheduler = optim.lr_scheduler.CosineAnnealingLR(
-                optimizer, T_max=max(1, epochs - freeze_epochs)
-            )
-            logger.info(f"  [Epoch {epoch}] Backbone unfreeze, lr={args.lr}")
+            logger.info(f"  [Epoch {epoch}] Backbone unfreeze (lr=3e-5 추가)")
 
         train_loss = train_one_epoch(
             model, train_loader, optimizer, criterion, device, epoch
@@ -439,7 +434,7 @@ def main() -> None:
     print("\n[Step 9] 최종 평가 (best 체크포인트)...")
     best_path = ckpt_dir / "best.pt"
     if best_path.exists():
-        ckpt = torch.load(best_path, map_location=device)
+        ckpt = torch.load(best_path, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model"])
 
     final_metrics = evaluate(model, val_loader, leaves, index_info, device)

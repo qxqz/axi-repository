@@ -18,9 +18,10 @@ class FocalLoss(nn.Module):
 
     loss = -alpha * (1 - p_t)^gamma * log(p_t)
 
+    alpha를 register_buffer로 등록해 model.to(device) 시 자동으로 이동됨.
+
     Attributes:
         gamma: focusing 파라미터. 클수록 어려운 샘플에 더 집중.
-        alpha: 클래스별 가중치 텐서 (없으면 균등).
         reduction: "mean" | "sum" | "none".
     """
 
@@ -34,13 +35,17 @@ class FocalLoss(nn.Module):
 
         Args:
             gamma: focusing 파라미터 (기본 2.0).
-            alpha: 클래스별 가중치 (num_classes,) 텐서. None이면 균등.
+            alpha: 클래스별 가중치 (num_classes,) 텐서. None이면 균등 가중치.
             reduction: 손실 집계 방법 ("mean", "sum", "none").
         """
         super().__init__()
         self.gamma = gamma
-        self.alpha = alpha
         self.reduction = reduction
+        # register_buffer: model.to(device) 시 자동으로 디바이스 이동
+        if alpha is not None:
+            self.register_buffer("alpha", alpha.float())
+        else:
+            self.alpha = None
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Focal Loss를 계산한다.
@@ -63,10 +68,9 @@ class FocalLoss(nn.Module):
         focal_weight = (1.0 - pt) ** self.gamma
         loss = -focal_weight * log_pt
 
-        # Alpha weighting
+        # Alpha weighting (이미 같은 device에 있음)
         if self.alpha is not None:
-            alpha = self.alpha.to(logits.device)
-            at = alpha.gather(0, targets)
+            at = self.alpha.gather(0, targets)
             loss = at * loss
 
         if self.reduction == "mean":
