@@ -35,8 +35,15 @@ def filter_valid_samples_v2(
 ) -> List[Dict]:
     """Phase 7용 유효 샘플 필터링.
 
-    Phase 6과 동일한 bb+pov=1 필터링에 추가로
-    feature_id, a_progress_id, b_progress_id GT 레이블을 계산한다.
+    Phase 5/6과 동일한 bb+pov=1 필터링에 추가로
+    traffic_accident_type → leaf → (feature_id, a_progress_id, b_progress_id) GT 레이블 계산.
+
+    실제 video_label 필드명:
+        - accident_object: object_id (int)
+        - accident_place: place_id (int)
+        - traffic_accident_type: leaf type 코드 (int) → feature/a/b progress 역추론
+        - vehicle_a_progress_info: a_progress 코드 (int)
+        - vehicle_b_progress_info: b_progress 코드 (int)
 
     Args:
         samples: AccidentSample 리스트.
@@ -46,6 +53,7 @@ def filter_valid_samples_v2(
         각 요소:
         {
             "sample": AccidentSample,
+            "ego_is_a": bool,
             "group_id": int,
             "feature_id": int,
             "a_progress_id": int,
@@ -54,23 +62,13 @@ def filter_valid_samples_v2(
             "negligence_b": int,
         }
     """
-    object_to_id = hierarchy_index["object_to_id"]
-    place_to_id = hierarchy_index["place_to_id"]
-    feature_to_id = hierarchy_index["feature_to_id"]
-    a_progress_to_id = hierarchy_index["a_progress_to_id"]
-    b_progress_to_id = hierarchy_index["b_progress_to_id"]
     raw_gid_to_group_id = hierarchy_index["raw_gid_to_group_id"]
     leaf_to_negligence = hierarchy_index["leaf_to_negligence"]
-
-    # mapping id → name 역매핑 (object, place, feature)
-    id_to_object = {v: k for k, v in object_to_id.items()}
-    id_to_place = {v: k for k, v in place_to_id.items()}
-    id_to_feature = {v: k for k, v in feature_to_id.items()}
-    id_to_a = {v: k for k, v in a_progress_to_id.items()}
-    id_to_b = {v: k for k, v in b_progress_to_id.items()}
+    # type_code → (feature_id, a_id, b_id) 역매핑
+    type_to_fab = hierarchy_index["type_to_fab"]
 
     valid = []
-    skip_filter = skip_group = skip_feature = skip_progress = 0
+    skip_filter = skip_group = skip_type = skip_progress = 0
 
     for sample in samples:
         video_info = sample.video_label.get("video", {})
@@ -79,7 +77,11 @@ def filter_valid_samples_v2(
         if video_info.get("filming_way") != _VALID_FILMING_WAY:
             skip_filter += 1
             continue
-        if int(video_info.get("video_point_of_view", 0)) != _VALID_POV:
+        try:
+            if int(video_info.get("video_point_of_view", 0)) != _VALID_POV:
+                skip_filter += 1
+                continue
+        except (ValueError, TypeError):
             skip_filter += 1
             continue
 
@@ -89,7 +91,7 @@ def filter_valid_samples_v2(
             skip_filter += 1
             continue
 
-        # GT object_id, place_id
+        # GT object_id, place_id → group_id
         try:
             obj_id_raw = int(video_info.get("accident_object", -1))
             place_id_raw = int(video_info.get("accident_place", -1))
@@ -107,31 +109,33 @@ def filter_valid_samples_v2(
             skip_group += 1
             continue
 
-        # GT feature_id: accident_feature 필드
+        # GT traffic_accident_type → (feature_id, a_id, b_id)
         try:
-            feat_id_raw = int(video_info.get("accident_feature", -1))
+            gt_type = int(video_info.get("traffic_accident_type", -1))
         except (ValueError, TypeError):
-            skip_feature += 1
+            skip_type += 1
             continue
 
-        if feat_id_raw < 0 or feat_id_raw not in {
-            v for v in feature_to_id.values()
-        }:
-            skip_feature += 1
+        fab = type_to_fab.get(gt_type)
+        if fab is None:
+            skip_type += 1
             continue
-        feature_id = feat_id_raw
+        feature_id, a_id, b_id = fab
 
-        # GT a_progress_id, b_progress_id: progress 필드
-        a_prog_raw = video_info.get("a_progress")
-        b_prog_raw = video_info.get("b_progress")
-        if a_prog_raw is None or b_prog_raw is None:
+        # GT a/b_progress 코드로 최종 검증
+        try:
+            a_code = int(video_info.get("vehicle_a_progress_info", -1))
+            b_code = int(video_info.get("vehicle_b_progress_info", -1))
+        except (ValueError, TypeError):
             skip_progress += 1
             continue
 
-        try:
-            a_id = int(a_prog_raw)
-            b_id = int(b_prog_raw)
-        except (ValueError, TypeError):
+        if a_code < 0 or b_code < 0:
+            skip_progress += 1
+            continue
+
+        # a/b_progress 코드가 hierarchy의 a_id/b_id와 일치하는지 확인
+        if a_code != a_id or b_code != b_id:
             skip_progress += 1
             continue
 
@@ -153,8 +157,8 @@ def filter_valid_samples_v2(
 
     logger.info(
         f"필터링: 전체 {len(samples)} → 유효 {len(valid)} "
-        f"(필터 {skip_filter}, 그룹없음 {skip_group}, "
-        f"feature없음 {skip_feature}, progress없음 {skip_progress})"
+        f"(filming/pov/ego {skip_filter}, 그룹없음 {skip_group}, "
+        f"type없음 {skip_type}, progress불일치 {skip_progress})"
     )
     return valid
 

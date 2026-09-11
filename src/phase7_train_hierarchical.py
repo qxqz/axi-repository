@@ -63,7 +63,6 @@ CONFIG = {
                     "095.교통사고_영상_데이터/01.데이터",
     "mapping_path": "configs/mapping.json",
     "hierarchy_path": "configs/hierarchy.json",
-    "cache_path": "/local_datasets/cyclamen/202609/dataset_cache_train.pkl",
     # 출력
     "output_dir": "/local_datasets/cyclamen/202609/output",
     "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints",
@@ -354,7 +353,7 @@ def main() -> None:
     samples = load_dataset(
         cfg["dataset_root"],
         split=args.split,
-        cache_path=cfg["cache_path"],
+        cache=True,
     )
     logger.info(f"  총 샘플: {len(samples)}")
 

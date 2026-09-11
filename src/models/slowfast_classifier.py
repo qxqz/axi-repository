@@ -387,6 +387,7 @@ def build_hierarchy_index(
     feature_to_a: Dict[int, List[int]] = {}
     feature_to_b: Dict[int, List[int]] = {}
     leaf_to_negligence: Dict = {}
+    type_to_fab: Dict[int, tuple] = {}  # traffic_accident_type → (feat_id, a_id, b_id)
 
     for obj_name, places in hierarchy.items():
         obj_id = object_to_id.get(obj_name, -1)
@@ -429,6 +430,11 @@ def build_hierarchy_index(
                         int(leaf["negligence_B"]),
                     )
 
+                    # traffic_accident_type → (feat_id, a_id, b_id) 역매핑
+                    type_code = leaf.get("type")
+                    if type_code is not None:
+                        type_to_fab[int(type_code)] = (feat_id, a_id, b_id)
+
     num_features = len(feature_to_id)
     num_a_progress = len(a_progress_to_id)
     num_b_progress = len(b_progress_to_id)
@@ -444,6 +450,7 @@ def build_hierarchy_index(
         "feature_to_a": feature_to_a,
         "feature_to_b": feature_to_b,
         "leaf_to_negligence": leaf_to_negligence,
+        "type_to_fab": type_to_fab,
         "num_groups": num_groups,
         "num_features": num_features,
         "num_a_progress": num_a_progress,
