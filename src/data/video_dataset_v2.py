@@ -170,7 +170,12 @@ def _sample_frame_indices(total_frames: int, n: int, late_bias: float) -> List[i
         정렬된 프레임 인덱스 리스트.
     """
     if total_frames <= n:
-        return list(range(total_frames))
+        # 부족하면 마지막 프레임 반복 패딩
+        idxs = list(range(total_frames))
+        last = idxs[-1] if idxs else 0
+        while len(idxs) < n:
+            idxs.append(last)
+        return idxs
 
     n_late = int(n * late_bias)
     n_early = n - n_late

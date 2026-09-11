@@ -85,7 +85,7 @@ CONFIG = {
     "lr_backbone": 1e-4,
     "weight_decay": 1e-4,
     "val_ratio": 0.2,
-    "num_workers": 4,
+    "num_workers": 2,
     "patience": 5,
     # 손실 가중치
     "loss_w_feature": 1.0,
