@@ -435,9 +435,10 @@ def build_hierarchy_index(
                     if type_code is not None:
                         type_to_fab[int(type_code)] = (feat_id, a_id, b_id)
 
-    num_features = len(feature_to_id)
-    num_a_progress = len(a_progress_to_id)
-    num_b_progress = len(b_progress_to_id)
+    # id가 연속적이지 않으므로 max_id+1을 차원으로 사용
+    num_features = max(feature_to_id.values()) + 1       # 예: 0~60 → 61
+    num_a_progress = max(a_progress_to_id.values()) + 1  # 예: 0~179 → 180
+    num_b_progress = max(b_progress_to_id.values()) + 1  # 예: 0~173 → 174
 
     return {
         "object_to_id": object_to_id,
