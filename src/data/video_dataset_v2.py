@@ -292,22 +292,28 @@ class VideoHierarchicalDataset(Dataset):
         video_path = str(item["sample"].video_path)
 
         # 전체 프레임 수 확인
-        cap = cv2.VideoCapture(video_path)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        cap.release()
-        total_frames = max(total_frames, 1)
+        try:
+            cap = cv2.VideoCapture(video_path)
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            cap.release()
+            total_frames = max(total_frames, 1)
 
-        # Slow/Fast 인덱스 샘플링
-        slow_indices = _sample_frame_indices(total_frames, self.t_slow, self.late_bias)
-        fast_indices = _sample_frame_indices(total_frames, self.t_fast, self.late_bias)
+            # Slow/Fast 인덱스 샘플링
+            slow_indices = _sample_frame_indices(total_frames, self.t_slow, self.late_bias)
+            fast_indices = _sample_frame_indices(total_frames, self.t_fast, self.late_bias)
 
-        # 프레임 읽기
-        slow_arr = _read_frames(video_path, slow_indices, self.slow_size, self.augment)
-        fast_arr = _read_frames(video_path, fast_indices, self.fast_size, self.augment)
+            # 프레임 읽기
+            slow_arr = _read_frames(video_path, slow_indices, self.slow_size, self.augment)
+            fast_arr = _read_frames(video_path, fast_indices, self.fast_size, self.augment)
 
-        # (T, H, W, 3) → (T, 3, H, W)
-        slow_t = torch.from_numpy(slow_arr).permute(0, 3, 1, 2).float()
-        fast_t = torch.from_numpy(fast_arr).permute(0, 3, 1, 2).float()
+            # (T, H, W, 3) → (T, 3, H, W)
+            slow_t = torch.from_numpy(slow_arr).permute(0, 3, 1, 2).float()
+            fast_t = torch.from_numpy(fast_arr).permute(0, 3, 1, 2).float()
+
+        except Exception:
+            # 손상된 영상 파일 → 정상 shape의 zero 텐서로 대체
+            slow_t = torch.zeros(self.t_slow, 3, self.slow_size, self.slow_size)
+            fast_t = torch.zeros(self.t_fast, 3, self.fast_size, self.fast_size)
 
         return (
             slow_t,
