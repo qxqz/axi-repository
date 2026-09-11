@@ -1,0 +1,451 @@
+"""SlowFast 기반 계층적 분류 모델 (Phase 7).
+
+계층적 분류 구조:
+    1. [Head A] feature_id 분류 (59-way, object+place conditioning)
+    2. [Head B] a_progress_id 분류 (feature conditioning, 그룹별 마스킹)
+    3. [Head C] b_progress_id 분류 (feature conditioning, 그룹별 마스킹)
+
+SlowFast 백본:
+    - Slow pathway: 저FPS(α=8분의 1), 고해상도 → 외관/장면 정보
+    - Fast pathway: 고FPS, 저해상도 → 움직임/모션 정보
+    - lateral connection으로 두 pathway 융합
+
+CST-S3D 논문 참고:
+    - 계층적 헤드 구조 (4→7→16-way)를 우리 hierarchy에 맞게 재설계
+    - 상위 예측값을 하위 헤드의 조건부 입력으로 활용
+"""
+
+import logging
+from typing import Dict, List, Optional, Tuple
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+logger = logging.getLogger(__name__)
+
+# SlowFast 설정 (SlowFast-R50 기준 경량화 버전)
+_SLOW_CHANNELS = [64, 256, 512, 1024, 2048]  # ResNet-50 기준
+_FAST_CHANNELS = [8, 32, 64, 128, 256]        # α=8 비율 (Slow의 1/8)
+_LATERAL_DIM = 256  # lateral connection 출력 차원
+_FUSED_DIM = _SLOW_CHANNELS[-1] + _FAST_CHANNELS[-1]  # 2048 + 256 = 2304
+
+
+def _make_slow_pathway() -> nn.Module:
+    """Slow pathway: ResNet-50 기반 저FPS 고해상도 인코더."""
+    import torchvision.models as tvm
+
+    # ResNet-50 backbone 재활용 (전이학습)
+    resnet = tvm.resnet50(weights=tvm.ResNet50_Weights.IMAGENET1K_V1)
+    # avgpool + fc 제거 → feature map 출력
+    slow = nn.Sequential(
+        resnet.conv1,
+        resnet.bn1,
+        resnet.relu,
+        resnet.maxpool,
+        resnet.layer1,
+        resnet.layer2,
+        resnet.layer3,
+        resnet.layer4,
+        nn.AdaptiveAvgPool2d((1, 1)),
+    )
+    return slow
+
+
+def _make_fast_pathway() -> nn.Module:
+    """Fast pathway: 경량 3D CNN으로 모션 특징 추출.
+
+    SlowFast 원논문의 Fast pathway를 단순화:
+    - 입력: (B, C, T, H, W) 형태의 고FPS 클립
+    - 출력: (B, 256) 모션 특징 벡터
+    """
+    fast = nn.Sequential(
+        # Block 1: 시공간 합성곱
+        nn.Conv3d(3, 8, kernel_size=(3, 3, 3), padding=(1, 1, 1), bias=False),
+        nn.BatchNorm3d(8),
+        nn.ReLU(inplace=True),
+        # Block 2
+        nn.Conv3d(8, 32, kernel_size=(3, 3, 3), stride=(1, 2, 2),
+                  padding=(1, 1, 1), bias=False),
+        nn.BatchNorm3d(32),
+        nn.ReLU(inplace=True),
+        # Block 3
+        nn.Conv3d(32, 64, kernel_size=(3, 3, 3), stride=(2, 2, 2),
+                  padding=(1, 1, 1), bias=False),
+        nn.BatchNorm3d(64),
+        nn.ReLU(inplace=True),
+        # Block 4
+        nn.Conv3d(64, 128, kernel_size=(3, 3, 3), stride=(2, 2, 2),
+                  padding=(1, 1, 1), bias=False),
+        nn.BatchNorm3d(128),
+        nn.ReLU(inplace=True),
+        # Block 5
+        nn.Conv3d(128, 256, kernel_size=(3, 3, 3), stride=(2, 2, 2),
+                  padding=(1, 1, 1), bias=False),
+        nn.BatchNorm3d(256),
+        nn.ReLU(inplace=True),
+        # Temporal + Spatial pooling
+        nn.AdaptiveAvgPool3d((1, 1, 1)),
+    )
+    return fast
+
+
+class SlowFastHierarchicalClassifier(nn.Module):
+    """SlowFast 백본 + 계층적 분류 헤드.
+
+    Phase 7 핵심 모델.
+
+    계층적 분류 순서:
+        1. 영상 → SlowFast 인코딩 → visual_feat (2304-dim)
+        2. Head A: visual_feat + group_embed → feature_id (59-way)
+        3. Head B: visual_feat + feature_embed → a_progress_id (feature별 마스킹)
+        4. Head C: visual_feat + feature_embed → b_progress_id (feature별 마스킹)
+
+    Args:
+        num_groups: (object, place) 그룹 수.
+        num_features: feature_id 수 (59).
+        num_a_progress: a_progress 최대 수 (159).
+        num_b_progress: b_progress 최대 수 (147).
+        feature_to_a: feature_id → 유효한 a_progress_id 리스트.
+        feature_to_b: feature_id → 유효한 b_progress_id 리스트.
+        group_embed_dim: group 임베딩 차원.
+        feature_embed_dim: feature 임베딩 차원.
+        dropout: 드롭아웃 비율.
+    """
+
+    def __init__(
+        self,
+        num_groups: int,
+        num_features: int,
+        num_a_progress: int,
+        num_b_progress: int,
+        feature_to_a: Dict[int, List[int]],
+        feature_to_b: Dict[int, List[int]],
+        group_to_features: Dict[int, List[int]],
+        group_embed_dim: int = 32,
+        feature_embed_dim: int = 64,
+        dropout: float = 0.3,
+    ) -> None:
+        super().__init__()
+
+        self.num_groups = num_groups
+        self.num_features = num_features
+        self.num_a_progress = num_a_progress
+        self.num_b_progress = num_b_progress
+
+        # ── 백본 ──────────────────────────────────────────────────────
+        self.slow_pathway = _make_slow_pathway()
+        self.fast_pathway = _make_fast_pathway()
+        # Slow: 2048, Fast: 256 → concat → 2304
+        visual_dim = _FUSED_DIM  # 2304
+
+        # ── 임베딩 ────────────────────────────────────────────────────
+        self.group_embed = nn.Embedding(num_groups, group_embed_dim)
+        self.feature_embed = nn.Embedding(num_features, feature_embed_dim)
+
+        # ── Head A: feature_id 분류 ────────────────────────────────────
+        head_a_in = visual_dim + group_embed_dim
+        self.head_a = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(head_a_in, 512),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(512, num_features),
+        )
+
+        # ── Head B: a_progress 분류 ────────────────────────────────────
+        head_bc_in = visual_dim + feature_embed_dim
+        self.head_b = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(head_bc_in, 512),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(512, num_a_progress),
+        )
+
+        # ── Head C: b_progress 분류 ────────────────────────────────────
+        self.head_c = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(head_bc_in, 512),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(512, num_b_progress),
+        )
+
+        # ── 마스크 사전 계산 ───────────────────────────────────────────
+        # group별 유효 feature 마스크
+        self.register_buffer(
+            "group_feature_mask",
+            self._build_mask(num_groups, num_features, group_to_features),
+        )
+        # feature별 유효 a_progress 마스크
+        self.register_buffer(
+            "feature_a_mask",
+            self._build_mask(num_features, num_a_progress, feature_to_a),
+        )
+        # feature별 유효 b_progress 마스크
+        self.register_buffer(
+            "feature_b_mask",
+            self._build_mask(num_features, num_b_progress, feature_to_b),
+        )
+
+    @staticmethod
+    def _build_mask(
+        n_rows: int,
+        n_cols: int,
+        row_to_valid_cols: Dict[int, List[int]],
+    ) -> torch.Tensor:
+        """유효 인덱스 마스크 텐서 생성.
+
+        Args:
+            n_rows: 행 수 (예: num_groups).
+            n_cols: 열 수 (예: num_features).
+            row_to_valid_cols: row_id → 유효한 col_id 리스트.
+
+        Returns:
+            (n_rows, n_cols) bool 텐서. True = 유효한 위치.
+        """
+        mask = torch.zeros(n_rows, n_cols, dtype=torch.bool)
+        for row_id, col_ids in row_to_valid_cols.items():
+            for col_id in col_ids:
+                if 0 <= col_id < n_cols:
+                    mask[row_id, col_id] = True
+        return mask
+
+    def encode_visual(
+        self,
+        slow_frames: torch.Tensor,
+        fast_frames: torch.Tensor,
+    ) -> torch.Tensor:
+        """Slow + Fast pathway로 시각 특징을 인코딩한다.
+
+        Args:
+            slow_frames: (B, T_slow, 3, H, W) — 저FPS 프레임.
+            fast_frames: (B, T_fast, 3, H, W) — 고FPS 프레임.
+
+        Returns:
+            (B, 2304) 시각 특징 벡터.
+        """
+        B, T_slow, C, H, W = slow_frames.shape
+
+        # Slow pathway: 프레임별 처리 후 temporal mean pooling
+        slow_in = slow_frames.view(B * T_slow, C, H, W)
+        slow_feat = self.slow_pathway(slow_in)          # (B*T, 2048, 1, 1)
+        slow_feat = slow_feat.flatten(1)                # (B*T, 2048)
+        slow_feat = slow_feat.view(B, T_slow, -1)       # (B, T, 2048)
+        slow_feat = slow_feat.mean(dim=1)               # (B, 2048)
+
+        # Fast pathway: 3D CNN으로 시공간 처리
+        # (B, T_fast, C, H, W) → (B, C, T_fast, H, W)
+        fast_in = fast_frames.permute(0, 2, 1, 3, 4)
+        fast_feat = self.fast_pathway(fast_in)          # (B, 256, 1, 1, 1)
+        fast_feat = fast_feat.flatten(1)                # (B, 256)
+
+        return torch.cat([slow_feat, fast_feat], dim=1)  # (B, 2304)
+
+    def forward(
+        self,
+        slow_frames: torch.Tensor,
+        fast_frames: torch.Tensor,
+        group_ids: torch.Tensor,
+        feature_ids: Optional[torch.Tensor] = None,
+    ) -> Dict[str, torch.Tensor]:
+        """순전파.
+
+        Args:
+            slow_frames: (B, T_slow, 3, H, W).
+            fast_frames: (B, T_fast, 3, H, W).
+            group_ids: (B,) int64 — (object, place) 그룹 id.
+            feature_ids: (B,) int64 — GT feature_id (학습 시 teacher forcing).
+                None이면 Head A 예측값 사용 (추론 시).
+
+        Returns:
+            {
+                "logits_feature": (B, num_features),
+                "logits_a":       (B, num_a_progress),
+                "logits_b":       (B, num_b_progress),
+            }
+        """
+        # 시각 특징 인코딩
+        visual = self.encode_visual(slow_frames, fast_frames)   # (B, 2304)
+
+        # ── Head A: feature_id 분류 ────────────────────────────────────
+        g_emb = self.group_embed(group_ids)                     # (B, 32)
+        logits_a_head = self.head_a(
+            torch.cat([visual, g_emb], dim=1)
+        )                                                        # (B, num_features)
+
+        # group별 유효 feature 마스킹
+        g_mask = self.group_feature_mask[group_ids]             # (B, num_features)
+        logits_feature = logits_a_head.masked_fill(~g_mask, -1e9)
+
+        # ── 조건부 feature_id 결정 ────────────────────────────────────
+        if feature_ids is None:
+            # 추론 시: Head A 예측값 사용
+            feat_ids_for_bc = logits_feature.argmax(dim=1)      # (B,)
+        else:
+            # 학습 시: GT teacher forcing
+            feat_ids_for_bc = feature_ids
+
+        # ── Head B: a_progress 분류 ───────────────────────────────────
+        f_emb = self.feature_embed(feat_ids_for_bc)             # (B, 64)
+        logits_b_head = self.head_b(
+            torch.cat([visual, f_emb], dim=1)
+        )                                                        # (B, num_a_progress)
+
+        # feature별 유효 a_progress 마스킹
+        fa_mask = self.feature_a_mask[feat_ids_for_bc]          # (B, num_a_progress)
+        logits_a_progress = logits_b_head.masked_fill(~fa_mask, -1e9)
+
+        # ── Head C: b_progress 분류 ───────────────────────────────────
+        logits_c_head = self.head_c(
+            torch.cat([visual, f_emb], dim=1)
+        )                                                        # (B, num_b_progress)
+
+        # feature별 유효 b_progress 마스킹
+        fb_mask = self.feature_b_mask[feat_ids_for_bc]          # (B, num_b_progress)
+        logits_b_progress = logits_c_head.masked_fill(~fb_mask, -1e9)
+
+        return {
+            "logits_feature": logits_feature,
+            "logits_a": logits_a_progress,
+            "logits_b": logits_b_progress,
+        }
+
+    def freeze_backbone(self) -> None:
+        """백본 파라미터를 동결한다 (학습 1단계)."""
+        for param in self.slow_pathway.parameters():
+            param.requires_grad = False
+        for param in self.fast_pathway.parameters():
+            param.requires_grad = False
+        logger.info("SlowFast 백본 동결됨")
+
+    def unfreeze_backbone(self) -> None:
+        """백본 파라미터를 해제한다 (학습 2단계)."""
+        for param in self.slow_pathway.parameters():
+            param.requires_grad = True
+        for param in self.fast_pathway.parameters():
+            param.requires_grad = True
+        logger.info("SlowFast 백본 해제됨")
+
+
+def build_hierarchy_index(
+    hierarchy: Dict,
+    mapping: Dict,
+) -> Dict:
+    """hierarchy.json과 mapping.json으로 계층적 인덱스를 구성한다.
+
+    Args:
+        hierarchy: hierarchy.json 파싱 결과.
+        mapping: mapping.json 파싱 결과.
+
+    Returns:
+        {
+            "object_to_id": Dict[str, int],
+            "place_to_id": Dict[str, int],
+            "feature_to_id": Dict[str, int],
+            "a_progress_to_id": Dict[str, int],
+            "b_progress_to_id": Dict[str, int],
+            "group_to_features": Dict[int, List[int]],
+                group_id → 유효한 feature_id 리스트
+            "feature_to_a": Dict[int, List[int]],
+                feature_id → 유효한 a_progress_id 리스트
+            "feature_to_b": Dict[int, List[int]],
+                feature_id → 유효한 b_progress_id 리스트
+            "leaf_to_negligence": Dict[Tuple, Tuple[int,int]],
+                (feature_id, a_id, b_id) → (negligence_A, negligence_B)
+            "num_groups": int,
+            "num_features": int,
+            "num_a_progress": int,
+            "num_b_progress": int,
+        }
+    """
+    object_to_id = {v: int(k) for k, v in mapping["object"].items()}
+    place_to_id = {v: int(k) for k, v in mapping["place"].items()}
+    feature_to_id = {v: int(k) for k, v in mapping["feature"].items()}
+    a_progress_to_id = {v: int(k) for k, v in mapping["a_progress"].items()}
+    b_progress_to_id = {v: int(k) for k, v in mapping["b_progress"].items()}
+
+    # group_id = object_id * 15 + place_id (Phase 6과 동일)
+    # 단, 실제 존재하는 그룹만 카운트
+    existing_groups = set()
+    for obj_name in hierarchy:
+        obj_id = object_to_id.get(obj_name, -1)
+        if obj_id < 0:
+            continue
+        for place_name in hierarchy[obj_name]:
+            place_id = place_to_id.get(place_name, -1)
+            if place_id < 0:
+                continue
+            existing_groups.add(obj_id * 15 + place_id)
+
+    group_ids_sorted = sorted(existing_groups)
+    raw_gid_to_group_id = {raw: idx for idx, raw in enumerate(group_ids_sorted)}
+    num_groups = len(group_ids_sorted)
+
+    group_to_features: Dict[int, List[int]] = {i: [] for i in range(num_groups)}
+    feature_to_a: Dict[int, List[int]] = {}
+    feature_to_b: Dict[int, List[int]] = {}
+    leaf_to_negligence: Dict = {}
+
+    for obj_name, places in hierarchy.items():
+        obj_id = object_to_id.get(obj_name, -1)
+        if obj_id < 0:
+            continue
+        for place_name, features in places.items():
+            place_id = place_to_id.get(place_name, -1)
+            if place_id < 0:
+                continue
+            raw_gid = obj_id * 15 + place_id
+            group_id = raw_gid_to_group_id[raw_gid]
+
+            for feat_name, ab_pairs in features.items():
+                feat_id = feature_to_id.get(feat_name, -1)
+                if feat_id < 0:
+                    continue
+
+                if feat_id not in group_to_features[group_id]:
+                    group_to_features[group_id].append(feat_id)
+
+                if feat_id not in feature_to_a:
+                    feature_to_a[feat_id] = []
+                if feat_id not in feature_to_b:
+                    feature_to_b[feat_id] = []
+
+                for ab_key, leaf in ab_pairs.items():
+                    a_name, b_name = ab_key.split("|")
+                    a_id = a_progress_to_id.get(a_name, -1)
+                    b_id = b_progress_to_id.get(b_name, -1)
+                    if a_id < 0 or b_id < 0:
+                        continue
+
+                    if a_id not in feature_to_a[feat_id]:
+                        feature_to_a[feat_id].append(a_id)
+                    if b_id not in feature_to_b[feat_id]:
+                        feature_to_b[feat_id].append(b_id)
+
+                    leaf_to_negligence[(feat_id, a_id, b_id)] = (
+                        int(leaf["negligence_A"]),
+                        int(leaf["negligence_B"]),
+                    )
+
+    num_features = len(feature_to_id)
+    num_a_progress = len(a_progress_to_id)
+    num_b_progress = len(b_progress_to_id)
+
+    return {
+        "object_to_id": object_to_id,
+        "place_to_id": place_to_id,
+        "feature_to_id": feature_to_id,
+        "a_progress_to_id": a_progress_to_id,
+        "b_progress_to_id": b_progress_to_id,
+        "raw_gid_to_group_id": raw_gid_to_group_id,
+        "group_to_features": group_to_features,
+        "feature_to_a": feature_to_a,
+        "feature_to_b": feature_to_b,
+        "leaf_to_negligence": leaf_to_negligence,
+        "num_groups": num_groups,
+        "num_features": num_features,
+        "num_a_progress": num_a_progress,
+        "num_b_progress": num_b_progress,
+    }
