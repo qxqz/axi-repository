@@ -307,9 +307,12 @@ class SlowFastHierarchicalClassifier(nn.Module):
         logits_b_progress = logits_c_head.masked_fill(~fb_mask, -1e9)
 
         return {
-            "logits_feature": logits_feature,
-            "logits_a": logits_a_progress,
-            "logits_b": logits_b_progress,
+            "logits_feature": logits_feature,         # 마스킹 적용 (추론용)
+            "logits_a": logits_a_progress,            # 마스킹 적용 (추론용)
+            "logits_b": logits_b_progress,            # 마스킹 적용 (추론용)
+            "logits_feature_raw": logits_a_head,      # 마스킹 미적용 (학습 loss용)
+            "logits_a_raw": logits_b_head,            # 마스킹 미적용 (학습 loss용)
+            "logits_b_raw": logits_c_head,            # 마스킹 미적용 (학습 loss용)
         }
 
     def freeze_backbone(self) -> None:

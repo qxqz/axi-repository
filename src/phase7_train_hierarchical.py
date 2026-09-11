@@ -284,9 +284,11 @@ def train_one_epoch(
         # Teacher forcing: GT feature_id로 Head B/C 학습
         out = model(slow_f, fast_f, grp_ids, feature_ids=feat_ids_dev)
 
-        loss_feat = ce(out["logits_feature"], feat_ids_dev)
-        loss_a = ce(out["logits_a"], a_ids_dev)
-        loss_b = ce(out["logits_b"], b_ids_dev)
+        # 학습 시 마스킹 없이 원본 logits로 CE loss 계산
+        # (마스킹된 -1e9가 GT target 위치와 겹치면 loss 폭발 방지)
+        loss_feat = ce(out["logits_feature_raw"], feat_ids_dev)
+        loss_a = ce(out["logits_a_raw"], a_ids_dev)
+        loss_b = ce(out["logits_b_raw"], b_ids_dev)
 
         loss = (w_feat * loss_feat + w_a * loss_a + w_b * loss_b) / grad_accum
         loss.backward()
