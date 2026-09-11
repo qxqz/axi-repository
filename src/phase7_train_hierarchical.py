@@ -31,7 +31,6 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
-from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
 # 프로젝트 루트 추가
@@ -106,6 +105,44 @@ def set_seed(seed: int) -> None:
     np.random.seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def _stratified_split(
+    items: List[Dict],
+    val_ratio: float = 0.2,
+    seed: int = 42,
+) -> Tuple[List[Dict], List[Dict]]:
+    """group_id 기준 stratified train/val 분할 (sklearn 불필요).
+
+    각 group에서 val_ratio 비율만큼 val로 할당한다.
+
+    Args:
+        items: 샘플 딕셔너리 리스트. 각 요소에 "group_id" 키 필요.
+        val_ratio: 검증 셋 비율.
+        seed: 랜덤 시드.
+
+    Returns:
+        (train_items, val_items) 튜플.
+    """
+    rng = np.random.RandomState(seed)
+
+    # group_id별로 인덱스 그룹화
+    from collections import defaultdict
+    group_indices: Dict[int, List[int]] = defaultdict(list)
+    for i, item in enumerate(items):
+        group_indices[item["group_id"]].append(i)
+
+    train_idx, val_idx = [], []
+    for gid, idxs in group_indices.items():
+        idxs = list(idxs)
+        rng.shuffle(idxs)
+        n_val = max(1, int(len(idxs) * val_ratio))
+        val_idx.extend(idxs[:n_val])
+        train_idx.extend(idxs[n_val:])
+
+    train_items = [items[i] for i in train_idx]
+    val_items = [items[i] for i in val_idx]
+    return train_items, val_items
 
 
 def predict_negligence(
@@ -338,13 +375,8 @@ def main() -> None:
 
     # ── Train/Val 분할 ─────────────────────────────────────────────────
     logger.info("[Step 4] Train/Val 분할")
-    # group_id 기준 stratified split
-    group_labels = [item["group_id"] for item in items]
-    train_items, val_items = train_test_split(
-        items,
-        test_size=cfg["val_ratio"],
-        stratify=group_labels,
-        random_state=cfg["seed"],
+    train_items, val_items = _stratified_split(
+        items, val_ratio=cfg["val_ratio"], seed=cfg["seed"]
     )
     logger.info(f"  Train: {len(train_items)}, Val: {len(val_items)}")
 
