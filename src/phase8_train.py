@@ -539,7 +539,6 @@ def main() -> None:
                 "model_state": model.state_dict(),
                 "optimizer_state": optimizer.state_dict(),
                 "val_mae": val_mae,
-                "hierarchy_index": h_index,
             }, str(ckpt_path))
             logger.info(f"  ✓ Best checkpoint 저장 (MAE={val_mae:.2f})")
         else:
@@ -553,6 +552,7 @@ def main() -> None:
     ckpt = torch.load(
         str(Path(cfg["checkpoint_dir"]) / "phase8_best.pt"),
         map_location=device,
+        weights_only=True,
     )
     model.load_state_dict(ckpt["model_state"])
 
