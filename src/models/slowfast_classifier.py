@@ -1,4 +1,4 @@
-"""SlowFast 기반 계층적 분류 모델 (Phase 7).
+"""SlowFast 기반 계층적 분류 모델 (Phase 7/8).
 
 계층적 분류 구조:
     1. [Head A] feature_id 분류 (59-way, object+place conditioning)
@@ -9,6 +9,10 @@ SlowFast 백본:
     - Slow pathway: 저FPS(α=8분의 1), 고해상도 → 외관/장면 정보
     - Fast pathway: 고FPS, 저해상도 → 움직임/모션 정보
     - lateral connection으로 두 pathway 융합
+
+Phase 8 변경사항:
+    - Teacher Forcing 제거 → Soft Embedding 도입 (train/inference gap 해소)
+    - neg_a_table 추가 → Soft MAE loss 지원 (loss↓/MAE↑ 괴리 해소)
 
 CST-S3D 논문 참고:
     - 계층적 헤드 구조 (4→7→16-way)를 우리 hierarchy에 맞게 재설계
@@ -93,13 +97,18 @@ def _make_fast_pathway() -> nn.Module:
 class SlowFastHierarchicalClassifier(nn.Module):
     """SlowFast 백본 + 계층적 분류 헤드.
 
-    Phase 7 핵심 모델.
+    Phase 7/8 핵심 모델.
 
     계층적 분류 순서:
         1. 영상 → SlowFast 인코딩 → visual_feat (2304-dim)
         2. Head A: visual_feat + group_embed → feature_id (59-way)
-        3. Head B: visual_feat + feature_embed → a_progress_id (feature별 마스킹)
-        4. Head C: visual_feat + feature_embed → b_progress_id (feature별 마스킹)
+        3. Head B: visual_feat + feature_embed(soft) → a_progress_id (feature별 마스킹)
+        4. Head C: visual_feat + feature_embed(soft) → b_progress_id (feature별 마스킹)
+
+    Phase 8 변경:
+        - feature_embed를 hard index lookup 대신 soft embedding으로 교체
+          (feat_probs @ embedding.weight) → teacher forcing 없이 end-to-end 학습 가능
+        - neg_a_table: (num_features, num_a_progress) — soft MAE loss 계산용
 
     Args:
         num_groups: (object, place) 그룹 수.
@@ -111,6 +120,8 @@ class SlowFastHierarchicalClassifier(nn.Module):
         group_embed_dim: group 임베딩 차원.
         feature_embed_dim: feature 임베딩 차원.
         dropout: 드롭아웃 비율.
+        leaf_to_negligence: {(feature_id, a_id, b_id): (neg_a, neg_b)} 매핑.
+            None이면 neg_a_table 비활성화 (phase7 호환).
     """
 
     def __init__(
@@ -125,6 +136,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         group_embed_dim: int = 32,
         feature_embed_dim: int = 64,
         dropout: float = 0.3,
+        leaf_to_negligence: Optional[Dict] = None,
     ) -> None:
         super().__init__()
 
@@ -189,6 +201,21 @@ class SlowFastHierarchicalClassifier(nn.Module):
             self._build_mask(num_features, num_b_progress, feature_to_b),
         )
 
+        # ── neg_a_table: soft MAE loss용 ──────────────────────────────
+        # (num_features, num_a_progress) — 셀 값: 해당 (feature, a_progress) 조합의
+        # negligence_A 평균. 유효 조합만 채워지고 나머지는 0.
+        if leaf_to_negligence is not None:
+            table = torch.zeros(num_features, num_a_progress)
+            counts = torch.zeros(num_features, num_a_progress)
+            for (fid, aid, _bid), (na, _nb) in leaf_to_negligence.items():
+                if 0 <= fid < num_features and 0 <= aid < num_a_progress:
+                    table[fid, aid] += na
+                    counts[fid, aid] += 1
+            table[counts > 0] /= counts[counts > 0]
+            self.register_buffer("neg_a_table", table)
+        else:
+            self.register_buffer("neg_a_table", None)
+
     @staticmethod
     def _build_mask(
         n_rows: int,
@@ -248,22 +275,29 @@ class SlowFastHierarchicalClassifier(nn.Module):
         slow_frames: torch.Tensor,
         fast_frames: torch.Tensor,
         group_ids: torch.Tensor,
-        feature_ids: Optional[torch.Tensor] = None,
+        feature_ids: Optional[torch.Tensor] = None,  # Phase 8에서 미사용, 하위호환용
     ) -> Dict[str, torch.Tensor]:
         """순전파.
+
+        Phase 8: teacher forcing 제거. feat_probs의 soft embedding으로
+        train/inference gap 완전 해소.
 
         Args:
             slow_frames: (B, T_slow, 3, H, W).
             fast_frames: (B, T_fast, 3, H, W).
             group_ids: (B,) int64 — (object, place) 그룹 id.
-            feature_ids: (B,) int64 — GT feature_id (학습 시 teacher forcing).
-                None이면 Head A 예측값 사용 (추론 시).
+            feature_ids: 미사용 (Phase 7 하위호환 유지용). 무시됨.
 
         Returns:
             {
-                "logits_feature": (B, num_features),
-                "logits_a":       (B, num_a_progress),
-                "logits_b":       (B, num_b_progress),
+                "logits_feature": (B, num_features),   # 마스킹 적용 (추론용)
+                "logits_a":       (B, num_a_progress),  # 마스킹 적용 (추론용)
+                "logits_b":       (B, num_b_progress),  # 마스킹 적용 (추론용)
+                "logits_feature_raw": ...,              # 마스킹 미적용 (CE loss용)
+                "logits_a_raw":   ...,
+                "logits_b_raw":   ...,
+                "feat_probs":     (B, num_features),    # softmax (soft MAE loss용)
+                "a_probs":        (B, num_a_progress),  # softmax (soft MAE loss용)
             }
         """
         # 시각 특징 인코딩
@@ -279,22 +313,19 @@ class SlowFastHierarchicalClassifier(nn.Module):
         g_mask = self.group_feature_mask[group_ids]             # (B, num_features)
         logits_feature = logits_a_head.masked_fill(~g_mask, -1e9)
 
-        # ── 조건부 feature_id 결정 ────────────────────────────────────
-        if feature_ids is None:
-            # 추론 시: Head A 예측값 사용
-            feat_ids_for_bc = logits_feature.argmax(dim=1)      # (B,)
-        else:
-            # 학습 시: GT teacher forcing
-            feat_ids_for_bc = feature_ids
+        # ── Soft Embedding: feat_probs로 feature_embed 가중 합산 ──────
+        # teacher forcing 완전 제거 — 학습/추론 동일 경로
+        feat_probs = F.softmax(logits_a_head, dim=1)            # (B, num_features)
+        f_emb = feat_probs @ self.feature_embed.weight          # (B, feature_embed_dim)
 
         # ── Head B: a_progress 분류 ───────────────────────────────────
-        f_emb = self.feature_embed(feat_ids_for_bc)             # (B, 64)
         logits_b_head = self.head_b(
             torch.cat([visual, f_emb], dim=1)
         )                                                        # (B, num_a_progress)
 
-        # feature별 유효 a_progress 마스킹
-        fa_mask = self.feature_a_mask[feat_ids_for_bc]          # (B, num_a_progress)
+        # 추론용 마스킹: argmax feature의 유효 a_progress만 허용
+        feat_ids_argmax = logits_feature.argmax(dim=1)          # (B,)
+        fa_mask = self.feature_a_mask[feat_ids_argmax]          # (B, num_a_progress)
         logits_a_progress = logits_b_head.masked_fill(~fa_mask, -1e9)
 
         # ── Head C: b_progress 분류 ───────────────────────────────────
@@ -302,17 +333,19 @@ class SlowFastHierarchicalClassifier(nn.Module):
             torch.cat([visual, f_emb], dim=1)
         )                                                        # (B, num_b_progress)
 
-        # feature별 유효 b_progress 마스킹
-        fb_mask = self.feature_b_mask[feat_ids_for_bc]          # (B, num_b_progress)
+        # 추론용 마스킹: argmax feature의 유효 b_progress만 허용
+        fb_mask = self.feature_b_mask[feat_ids_argmax]          # (B, num_b_progress)
         logits_b_progress = logits_c_head.masked_fill(~fb_mask, -1e9)
 
         return {
             "logits_feature": logits_feature,         # 마스킹 적용 (추론용)
             "logits_a": logits_a_progress,            # 마스킹 적용 (추론용)
             "logits_b": logits_b_progress,            # 마스킹 적용 (추론용)
-            "logits_feature_raw": logits_a_head,      # 마스킹 미적용 (학습 loss용)
-            "logits_a_raw": logits_b_head,            # 마스킹 미적용 (학습 loss용)
-            "logits_b_raw": logits_c_head,            # 마스킹 미적용 (학습 loss용)
+            "logits_feature_raw": logits_a_head,      # 마스킹 미적용 (CE loss용)
+            "logits_a_raw": logits_b_head,            # 마스킹 미적용 (CE loss용)
+            "logits_b_raw": logits_c_head,            # 마스킹 미적용 (CE loss용)
+            "feat_probs": feat_probs,                 # soft MAE loss용
+            "a_probs": F.softmax(logits_b_head, dim=1),  # soft MAE loss용
         }
 
     def freeze_backbone(self) -> None:
