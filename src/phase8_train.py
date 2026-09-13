@@ -64,9 +64,11 @@ CONFIG = {
     "hierarchy_path": "configs/hierarchy.json",
     # 출력
     "output_dir": "/local_datasets/cyclamen/202609/output",
-    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase8",
-    "eval_json": "/data/cyclamen/repos/202609/outputs/phase8_eval.json",
-    "history_json": "/data/cyclamen/repos/202609/outputs/phase8_history.json",
+    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase8_car",
+    "eval_json": "/data/cyclamen/repos/202609/outputs/phase8_car_eval.json",
+    "history_json": "/data/cyclamen/repos/202609/outputs/phase8_car_history.json",
+    # 사고 객체 필터 (None=전체, 0=차대차, 1=차대보행자, 2=차대이륜차, 3=차대자전거)
+    "object_id": 0,
     # 모델 하이퍼파라미터
     "t_slow": 8,
     "t_fast": 32,
@@ -376,7 +378,7 @@ def main() -> None:
 
     # ── 유효 샘플 필터링 ───────────────────────────────────────────────
     logger.info("[Step 3] 유효 샘플 필터링")
-    items = filter_valid_samples_v2(samples, h_index)
+    items = filter_valid_samples_v2(samples, h_index, object_id=cfg.get("object_id"))
     logger.info(f"  유효 샘플: {len(items)}")
 
     if args.debug:

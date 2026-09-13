@@ -32,6 +32,7 @@ _VALID_POV = 1
 def filter_valid_samples_v2(
     samples,
     hierarchy_index: Dict,
+    object_id: Optional[int] = None,
 ) -> List[Dict]:
     """Phase 7용 유효 샘플 필터링.
 
@@ -39,7 +40,7 @@ def filter_valid_samples_v2(
     traffic_accident_type → leaf → (feature_id, a_progress_id, b_progress_id) GT 레이블 계산.
 
     실제 video_label 필드명:
-        - accident_object: object_id (int)
+        - accident_object: object_id (int) — 0:차대차, 1:차대보행자, 2:차대이륜차, 3:차대자전거
         - accident_place: place_id (int)
         - traffic_accident_type: leaf type 코드 (int) → feature/a/b progress 역추론
         - vehicle_a_progress_info: a_progress 코드 (int)
@@ -48,6 +49,8 @@ def filter_valid_samples_v2(
     Args:
         samples: AccidentSample 리스트.
         hierarchy_index: build_hierarchy_index() 반환값.
+        object_id: None이면 전체, 정수 지정 시 해당 object만 필터링
+                   (0=차대차, 1=차대보행자, 2=차대이륜차, 3=차대자전거).
 
     Returns:
         각 요소:
@@ -70,6 +73,16 @@ def filter_valid_samples_v2(
 
     for sample in samples:
         video_info = sample.video_label.get("video", {})
+
+        # accident_object 필터 (None이면 전체 허용)
+        if object_id is not None:
+            try:
+                if int(video_info.get("accident_object", -1)) != object_id:
+                    skip_filter += 1
+                    continue
+            except (ValueError, TypeError):
+                skip_filter += 1
+                continue
 
         # filming_way / pov 필터
         if video_info.get("filming_way") != _VALID_FILMING_WAY:

@@ -51,6 +51,8 @@ CONFIG = {
     "hierarchy_path": "configs/hierarchy.json",
     "checkpoint_path": "/data/cyclamen/repos/202609/outputs/checkpoints/phase8/phase8_best.pt",
     "output_dir": "/data/cyclamen/repos/202609/outputs/eval_breakdown",
+    # 사고 객체 필터 (None=전체, 0=차대차)
+    "object_id": 0,
     # 모델 하이퍼파라미터 (학습 시와 동일)
     "t_slow": 8,
     "t_fast": 32,
@@ -441,7 +443,7 @@ def main() -> None:
     )
     logger.info(f"  총 샘플: {len(samples)}")
 
-    items = filter_valid_samples_v2(samples, h_index)
+    items = filter_valid_samples_v2(samples, h_index, object_id=CONFIG.get("object_id"))
     logger.info(f"  유효 샘플: {len(items)}")
 
     # 학습과 동일한 val split 재현
