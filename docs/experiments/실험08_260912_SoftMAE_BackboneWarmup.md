@@ -81,7 +81,8 @@ L_soft = L1(expected_neg_a, gt_neg_a)
 | 141071 | Debug | 완료 | MAE=31.36, feat_acc=50%, a_acc=40.9% — FutureWarning(hierarchy_index pickle) 확인 |
 | 141072 | Debug | 완료 | weights_only=True 수정 확인 — FutureWarning 제거됨 |
 | **141073** | Full | **중단** | Epoch 13 MAE=32.88, best epoch 11(MAE=32.18) — random baseline 초과로 중단 |
-| **141121** | Eval Breakdown | 실행 중 | feature별 spatial/temporal 분류 MAE 분석, 2026-09-13 제출, 로그: `logs/141121-phase8-eval-breakdown.out` |
+| **141121** | Eval Breakdown | 완료 | feature별 spatial/temporal 분류 MAE 분석 — spatial MAE=19.62, temporal MAE=39.17 |
+| **141131** | Full (차대차) | 실행 중 | 차대차 전용(9,390샘플, 37-way feature), 2026-09-13 제출, 로그: `logs/141131-phase8-car-full.out` |
 
 ---
 
