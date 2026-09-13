@@ -78,6 +78,10 @@ L_soft = L1(expected_neg_a, gt_neg_a)
 
 | Job ID | 구분 | 결과 | 비고 |
 |--------|------|------|------|
+| 141071 | Debug | 완료 | MAE=31.36, feat_acc=50%, a_acc=40.9% — FutureWarning(hierarchy_index pickle) 확인 |
+| 141072 | Debug | 완료 | weights_only=True 수정 확인 — FutureWarning 제거됨 |
+| **141073** | Full | **중단** | Epoch 13 MAE=32.88, best epoch 11(MAE=32.18) — random baseline 초과로 중단 |
+| **141121** | Eval Breakdown | 실행 중 | feature별 spatial/temporal 분류 MAE 분석, 2026-09-13 제출, 로그: `logs/141121-phase8-eval-breakdown.out` |
 
 ---
 
@@ -87,14 +91,14 @@ L_soft = L1(expected_neg_a, gt_neg_a)
 - 실행 예정
 
 ### 4.2 다음 작업
-- Debug 결과 확인 후 full 제출 결정
-  - 성공 기준: loss 정상 하강 + feat_acc ≥ 45% (epoch 3)
-- 실패 시 진단:
-  - loss_soft 값 확인 (로그에 출력됨)
-  - feat_probs 분포 확인 (균등 vs 집중)
+- Job 141121 (Eval Breakdown) 결과 확인
+  - feature별 spatial / temporal / mixed MAE 비교
+  - 모델이 어떤 유형의 feature를 못 맞히는지 파악
+  - 결과: `outputs/eval_breakdown/feature_breakdown.csv`, `eval_breakdown.json`
+- 분석 결과 기반으로 다음 실험 방향 결정
 
 ---
 
-**상태**: 구현 완료, Debug Job 제출 예정
+**상태**: 141073 Full job 중단, 141121 Eval Breakdown 실행 중
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-12
+**마지막 업데이트**: 2026-09-13
