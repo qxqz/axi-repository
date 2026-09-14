@@ -65,8 +65,8 @@
 
 | Job ID | 구분 | 노드 | 결과 | 비고 |
 |--------|------|------|------|------|
-| (예정) | debug 확인 | moana-u2 | - | `phase10_train_car_debug_slurm.sh` |
-| (예정) | Full 학습 | moana-u2 | - | `phase10_train_car_slurm.sh` |
+| **141514** | debug 확인 | moana-u2 | **실행 중** | `phase10_train_car_debug_slurm.sh`, 2026-09-15 제출, 최대 4h |
+| (예정) | Full 학습 | moana-u2 | - | `phase10_train_car_slurm.sh`, 141514 확인 후 제출 |
 
 ---
 
