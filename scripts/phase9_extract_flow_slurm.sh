@@ -6,7 +6,7 @@
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u2
-#SBATCH -t 0-12
+#SBATCH -t 1-0
 #SBATCH -o logs/%A-phase9-extract-flow.out
 
 echo "======== Job Started ========"

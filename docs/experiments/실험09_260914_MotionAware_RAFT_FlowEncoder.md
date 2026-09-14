@@ -86,8 +86,8 @@ residual_flow = raw_flow - ego_flow
 
 | Job ID | 구분 | 결과 | 비고 |
 |--------|------|------|------|
-| (예정) | flow 전처리 | - | `phase9_extract_flow_slurm.sh` |
-| (예정) | Full (차대차) | - | `phase9_train_car_slurm.sh` |
+| **141311** | flow 전처리 | **실행 중** | `phase9_extract_flow_slurm.sh`, 2026-09-14 제출, 최대 12h |
+| (예정) | Full (차대차) | - | `phase9_train_car_slurm.sh`, 141311 완료 후 제출 |
 
 ---
 
