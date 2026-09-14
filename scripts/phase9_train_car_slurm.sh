@@ -5,7 +5,7 @@
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
-#SBATCH -w moana-u2
+#SBATCH -w moana-u4
 #SBATCH -t 1-0
 #SBATCH -o logs/%A-phase9-car-flow.out
 
@@ -27,8 +27,8 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase9_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# flow 파일 존재 확인
-FLOW_DIR="${LOCAL_ROOT}/flow"
+# flow 파일 존재 확인 (/data 공유 스토리지 사용 — 노드 무관)
+FLOW_DIR="${REPO_ROOT}/outputs/flow"
 FLOW_COUNT=$(ls "${FLOW_DIR}"/*.npy 2>/dev/null | wc -l)
 echo "Flow 파일 수: ${FLOW_COUNT}"
 if [ "${FLOW_COUNT}" -eq 0 ]; then

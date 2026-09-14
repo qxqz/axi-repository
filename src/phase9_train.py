@@ -66,7 +66,7 @@ CONFIG = {
     # Phase 9 추가 설정
     "use_flow": True,
     "use_depth": False,  # Phase 9-B에서 True로 변경
-    "flow_dir": "/local_datasets/cyclamen/202609/flow",
+    "flow_dir": "/data/cyclamen/repos/202609/outputs/flow",
     "depth_dir": None,   # Phase 9-B에서 경로 지정
     "flow_size": 48,
     "depth_size": 56,
