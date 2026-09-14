@@ -96,7 +96,7 @@ CONFIG = {
     "loss_w_feature": 1.0,
     "loss_w_a": 1.0,
     "loss_w_b": 1.0,
-    "loss_w_soft_mae": 0.1,
+    "loss_w_soft_mae": 0.0,  # NaN 디버깅: soft MAE 임시 비활성화
     # 재현성
     "seed": 42,
 }
@@ -261,6 +261,21 @@ def train_one_epoch(
         loss_feat = ce(out["logits_feature_raw"], feat_ids_dev)
         loss_a = ce(out["logits_a_raw"], a_ids_dev)
         loss_b = ce(out["logits_b_raw"], b_ids_dev)
+
+        # NaN 조기 감지
+        if torch.isnan(loss_feat) or torch.isnan(loss_a) or torch.isnan(loss_b):
+            logger.error(
+                f"NaN detected at step {step}: "
+                f"loss_feat={loss_feat.item():.4f} "
+                f"loss_a={loss_a.item():.4f} "
+                f"loss_b={loss_b.item():.4f} "
+                f"feat_ids={feat_ids_dev[:4].tolist()} "
+                f"a_ids={a_ids_dev[:4].tolist()} "
+                f"logits_feat_max={out['logits_feature_raw'].abs().max().item():.2f} "
+                f"flow_max={flow_f.abs().max().item():.4f}"
+            )
+            optimizer.zero_grad()
+            continue
 
         loss_soft = torch.tensor(0.0, device=device)
         if w_soft > 0 and model.neg_a_table is not None:

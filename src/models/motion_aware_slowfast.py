@@ -184,9 +184,21 @@ class MotionAwareSlowFast(SlowFastHierarchicalClassifier):
 
         Returns:
             (B, flow_dim) 텐서 또는 None.
+            flow가 모두 zeros이거나 None이면 zeros 반환 (BN NaN 방지).
         """
         if not self.use_flow or flow_frames is None:
             return None
+
+        # NaN/Inf 클램핑 (float16→float32 변환 시 극단값 방지)
+        flow_frames = torch.nan_to_num(flow_frames, nan=0.0, posinf=0.0, neginf=0.0)
+
+        # 전체 zeros인 경우 (flow 파일 없는 샘플) → zeros 반환으로 BN NaN 방지
+        if flow_frames.abs().sum() == 0:
+            B = flow_frames.size(0)
+            return torch.zeros(B, self.flow_dim, device=flow_frames.device)
+
+        # flow 값 클램핑: 극단적 flow 값 제한 (픽셀 단위 ±500 이상은 노이즈)
+        flow_frames = flow_frames.clamp(-500.0, 500.0)
 
         # (B, T_flow, 2, H, W) → (B, 2, T_flow, H, W) for 3D Conv
         flow_in = flow_frames.permute(0, 2, 1, 3, 4)
