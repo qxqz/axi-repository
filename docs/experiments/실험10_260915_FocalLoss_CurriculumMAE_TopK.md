@@ -68,7 +68,8 @@
 | ~~141514~~ | debug 확인 | moana-u2 | 취소 | 노드 변경으로 취소 |
 | ~~141515~~ | debug 확인 | moana-u4 | 완료 | Epoch 10 best (feat_top3=0.6674), 이중 부스팅 문제 발견 |
 | ~~141516~~ | Full 학습 | moana-u4 | **취소** | WeightedSampler 이중 부스팅 → feat_acc 하락 확인 후 취소 |
-| **141620** | debug 재확인 | moana-u4 | **실행 중** | Sampler 수정 후 재검증, 2026-09-15 제출, 최대 4h |
+| ~~141620~~ | debug 재확인 | moana-u4 | 완료 | Epoch 1 feat_acc=0.421로 Curriculum 활성화 확인, 但 soft_mae 폭등 확인 |
+| **141622** | Full 학습 | moana-u4 | **실행 중** | soft_mae 완전 비활성(0.0), FocalLoss 단독, 2026-09-15 제출, 최대 24h |
 
 ---
 
