@@ -185,31 +185,21 @@ def build_focal_loss_from_items(
 def compute_sample_weights_v3(items: List[Dict], alpha_cap: int = 100) -> List[float]:
     """Phase 10용 WeightedSampler 가중치.
 
-    (group_id, feature_id) 조합 빈도 기반에 feature_id 빈도 보정 추가.
-    희소 feature 샘플이 더 자주 등장하도록 오버샘플링.
+    FocalLoss가 이미 희소 클래스 alpha를 담당하므로,
+    Sampler는 group_id 기반 균형만 유지 (이중 부스팅 방지).
 
     Args:
         items: filter_valid_samples_v2() 반환 리스트.
-        alpha_cap: feature 빈도 클리핑 상한.
+        alpha_cap: 미사용 (인터페이스 호환 유지).
 
     Returns:
         샘플별 가중치 리스트.
     """
-    group_feat_counts = Counter(
-        (item["group_id"], item["feature_id"]) for item in items
-    )
-    feat_counts = Counter(item["feature_id"] for item in items)
+    group_counts = Counter(item["group_id"] for item in items)
 
     weights = []
     for item in items:
-        gf_key = (item["group_id"], item["feature_id"])
-        gf_w = 1.0 / group_feat_counts[gf_key]
-
-        # feature 희소도 보정: min(freq, alpha_cap) 기반
-        feat_freq = min(feat_counts[item["feature_id"]], alpha_cap)
-        feat_w = alpha_cap / feat_freq  # 희소할수록 높음
-
-        weights.append(gf_w * feat_w)
+        weights.append(1.0 / group_counts[item["group_id"]])
 
     return weights
 
