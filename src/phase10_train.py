@@ -150,33 +150,35 @@ def _stratified_split(
 
 def build_focal_loss_from_items(
     items: List[Dict],
-    num_features: int,
+    num_classes: int,
     gamma: float = 2.0,
     alpha_cap: int = 100,
+    id_key: str = "feature_id",
 ) -> FocalLoss:
-    """feature_id 빈도 기반 FocalLoss 생성.
+    """빈도 기반 FocalLoss 생성 (feature/a_progress/b_progress 공용).
 
-    희소 feature (n < alpha_cap)에 높은 alpha를 부여.
+    희소 클래스 (n < alpha_cap)에 높은 alpha를 부여.
     alpha_cap으로 지나친 과중 방지.
 
     Args:
         items: filter_valid_samples_v2() 반환 리스트.
-        num_features: 전체 feature 수.
+        num_classes: 전체 클래스 수.
         gamma: focusing 파라미터.
         alpha_cap: 빈도 클리핑 상한 (이 이상은 같은 weight 취급).
+        id_key: items에서 클래스 ID를 가져올 키 ("feature_id", "a_progress_id", "b_progress_id").
 
     Returns:
         FocalLoss 인스턴스.
     """
-    counts = Counter(item["feature_id"] for item in items)
-    alpha = torch.ones(num_features, dtype=torch.float32)
-    for fid in range(num_features):
-        cnt = min(counts.get(fid, 1), alpha_cap)
-        alpha[fid] = alpha_cap / cnt  # 희소할수록 높은 weight
+    counts = Counter(item[id_key] for item in items)
+    alpha = torch.ones(num_classes, dtype=torch.float32)
+    for cid in range(num_classes):
+        cnt = min(counts.get(cid, 1), alpha_cap)
+        alpha[cid] = alpha_cap / cnt  # 희소할수록 높은 weight
     # 정규화: 평균 = 1.0
     alpha = alpha / alpha.mean()
     logger.info(
-        f"FocalLoss alpha 통계: min={alpha.min():.2f} max={alpha.max():.2f} "
+        f"FocalLoss({id_key}) alpha 통계: min={alpha.min():.2f} max={alpha.max():.2f} "
         f"mean={alpha.mean():.2f}"
     )
     return FocalLoss(gamma=gamma, alpha=alpha)
@@ -694,14 +696,25 @@ def main() -> None:
     logger.info("[Step 5-B] FocalLoss 준비")
     focal_feat = build_focal_loss_from_items(
         train_items,
-        num_features=h_index["num_features"],
+        num_classes=h_index["num_features"],
         gamma=cfg["focal_gamma"],
         alpha_cap=cfg["focal_alpha_cap"],
+        id_key="feature_id",
     ).to(device)
-
-    # a_progress / b_progress는 클래스 수가 많아 균등 FocalLoss 사용
-    focal_a = FocalLoss(gamma=cfg["focal_gamma"]).to(device)
-    focal_b = FocalLoss(gamma=cfg["focal_gamma"]).to(device)
+    focal_a = build_focal_loss_from_items(
+        train_items,
+        num_classes=h_index["num_a_progress"],
+        gamma=cfg["focal_gamma"],
+        alpha_cap=cfg["focal_alpha_cap"],
+        id_key="a_progress_id",
+    ).to(device)
+    focal_b = build_focal_loss_from_items(
+        train_items,
+        num_classes=h_index["num_b_progress"],
+        gamma=cfg["focal_gamma"],
+        alpha_cap=cfg["focal_alpha_cap"],
+        id_key="b_progress_id",
+    ).to(device)
 
     # ── 모델 초기화 ────────────────────────────────────────────────────
     logger.info("[Step 6] 모델 초기화 (SlowFastHierarchicalClassifier)")
