@@ -105,8 +105,8 @@ CONFIG = {
     "loss_w_feature": 1.0,
     "loss_w_a": 1.0,
     "loss_w_b": 1.0,
-    "loss_w_soft_mae_max": 0.2,    # feat_acc>=0.7 도달 시 최대 가중치
-    "soft_mae_min_feat_acc": 0.40, # soft MAE 활성화 시작 임계값
+    "loss_w_soft_mae_max": 0.0,    # soft MAE 비활성 (FocalLoss만으로 실험)
+    "soft_mae_min_feat_acc": 0.40, # soft MAE 활성화 시작 임계값 (현재 미사용)
     # 재현성
     "seed": 42,
 }
