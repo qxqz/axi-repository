@@ -69,7 +69,9 @@
 | ~~141515~~ | debug 확인 | moana-u4 | 완료 | Epoch 10 best (feat_top3=0.6674), 이중 부스팅 문제 발견 |
 | ~~141516~~ | Full 학습 | moana-u4 | **취소** | WeightedSampler 이중 부스팅 → feat_acc 하락 확인 후 취소 |
 | ~~141620~~ | debug 재확인 | moana-u4 | 완료 | Epoch 1 feat_acc=0.421로 Curriculum 활성화 확인, 但 soft_mae 폭등 확인 |
-| **141622** | Full 학습 | moana-u4 | **실행 중** | soft_mae 완전 비활성(0.0), FocalLoss 단독, 2026-09-15 제출, 최대 24h |
+| ~~141622~~ | Full 학습 | moana-u4 | **취소** (Ep10) | feat_top3=0.8257, neg_cov10=0.58 — a/b head 균등 FocalLoss 문제 확인 |
+| ~~141802~~ | Eval (Val) | moana-u4 | **완료** | feat_top3=0.8302, neg_cov10=0.5797 (Phase 8=0.742 대비 -16%p) |
+| **141823** | debug 재확인 | moana-u4 | **실행 중** | a/b head 빈도 기반 FocalLoss 적용 검증, 2026-09-16 제출, 최대 4h |
 
 ---
 
