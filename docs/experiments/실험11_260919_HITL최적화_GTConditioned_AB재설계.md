@@ -70,7 +70,7 @@ Phase 10까지의 구조적 분석을 통해 **A/B Head 학습 방식의 근본�
 
 | Job ID | 구분 | 노드 | 결과 | 비고 |
 |--------|------|------|------|------|
-| (미정) | Phase 11 Full | moana-u3/u4 | 예정 | Phase 10 best warm-start |
+| **142593** | Full 학습 | moana-u4 | 실행 중 | Phase 10-3 best warm-start, GT-Conditioned p=0.8, Soft MAE 비활성 |
 
 ---
 
@@ -86,6 +86,6 @@ Phase 10까지의 구조적 분석을 통해 **A/B Head 학습 방식의 근본�
 
 ---
 
-**상태**: 설계 완료, 구현 예정
+**상태**: 학습 중 (Job 142593, moana-u4)
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-19
+**마지막 업데이트**: 2026-09-20
