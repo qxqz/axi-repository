@@ -74,7 +74,7 @@ CONFIG = {
     # 사고 객체 필터 (0=차대차)
     "object_id": 0,
     # warm-start: Phase 10-3 best_feat_top3.pt
-    "resume_ckpt": "/data/cyclamen/repos/202609/outputs/checkpoints/phase10_3_car/best_feat_top3.pt",
+    "resume_ckpt": "/data/cyclamen/repos/202609/outputs/checkpoints/phase10_3_car/phase10_3_best.pt",
     # 모델 하이퍼파라미터 (Phase 10과 동일)
     "t_slow": 8,
     "t_fast": 32,
