@@ -317,3 +317,123 @@ def predict_video(
             break
 
     return results
+
+
+def predict_video_with_feature(
+    video_path: str,
+    ctx: Dict[str, Any],
+    group_id: int,
+    selected_feature_id: int,
+    top_k_ab: int = 3,
+) -> Dict[str, Any]:
+    """HITL: 사람이 feature를 선택한 뒤 Head B/C를 재추론한다.
+
+    Phase 11 GT-Conditioned 학습에서는 모델이 "정답 feature가 주어졌을 때
+    a/b를 맞히는" 능력을 학습했으므로, 실제 선택된 feature_id를 conditioning으로
+    넣어 재추론하면 Soft Embedding 방식보다 훨씬 정확한 a/b 예측이 가능하다.
+
+    Args:
+        video_path: 분석할 영상 경로.
+        ctx: load_model() 반환값.
+        group_id: (object_id * 15 + place_id) 그룹 인덱스.
+        selected_feature_id: 사람이 선택한 feature의 내부 ID.
+        top_k_ab: 반환할 a/b 후보 조합 수.
+
+    Returns:
+        {
+            "feature_id": int,
+            "a_candidates": [
+                {
+                    "rank": int,
+                    "a_progress": str,
+                    "b_progress": str,
+                    "neg_a": int,
+                    "neg_b": int,
+                    "a_confidence": float,  # a_progress 예측 확률 (%)
+                    "b_confidence": float,  # b_progress 예측 확률 (%)
+                }
+            ],
+            "top1": {같은 구조},
+        }
+    """
+    import torch
+    import torch.nn.functional as F
+    from src.models.slowfast_classifier import SlowFastHierarchicalClassifier
+
+    model: SlowFastHierarchicalClassifier = ctx["model"]
+    h_index: Dict = ctx["hierarchy_index"]
+    mapping: Dict = ctx["mapping"]
+    cfg: Dict = ctx["cfg"]
+    device = ctx["device"]
+
+    id_to_a = {int(k): v for k, v in mapping["a_progress"].items()}
+    id_to_b = {int(k): v for k, v in mapping["b_progress"].items()}
+    leaf_to_neg = h_index["leaf_to_negligence"]
+
+    # 프레임 추출
+    try:
+        slow_t, fast_t = _extract_frames(video_path, cfg)
+    except Exception as e:
+        logger.error(f"프레임 추출 실패: {e}")
+        slow_t = torch.zeros(1, cfg["t_slow"], 3, cfg["slow_size"], cfg["slow_size"])
+        fast_t = torch.zeros(1, cfg["t_fast"], 3, cfg["fast_size"], cfg["fast_size"])
+
+    slow_t = slow_t.to(device)
+    fast_t = fast_t.to(device)
+    grp_t = torch.tensor([group_id], dtype=torch.long, device=device)
+    feat_id_t = torch.tensor([selected_feature_id], dtype=torch.long, device=device)
+
+    with torch.no_grad():
+        out = model(
+            slow_t, fast_t, grp_t,
+            feature_ids=feat_id_t,
+            conditioning_mode="gt_hard",
+        )
+
+    logits_a = out["logits_a"]   # (1, num_a_progress)
+    logits_b = out["logits_b"]   # (1, num_b_progress)
+
+    a_probs = F.softmax(logits_a, dim=1)[0].cpu()  # (num_a_progress,)
+    b_probs = F.softmax(logits_b, dim=1)[0].cpu()
+
+    # 선택된 feature에 유효한 a/b 조합만 후보로 구성
+    fa_mask = h_index["feature_to_a"].get(selected_feature_id, [])
+    fb_mask = h_index["feature_to_b"].get(selected_feature_id, [])
+
+    if not fa_mask or not fb_mask:
+        return {"feature_id": selected_feature_id, "a_candidates": [], "top1": None}
+
+    # 유효 a/b 확률 추출
+    fa_tensor = torch.tensor(fa_mask, dtype=torch.long)
+    fb_tensor = torch.tensor(fb_mask, dtype=torch.long)
+    valid_a_probs = a_probs[fa_tensor]
+    valid_b_probs = b_probs[fb_tensor]
+
+    # Top-K a 후보 × 각각의 Top-1 b 조합 생성
+    k_a = min(top_k_ab, len(fa_mask))
+    topk_a = valid_a_probs.topk(k_a)
+    best_b_local = valid_b_probs.argmax().item()
+    best_b_id = fb_mask[best_b_local]
+    best_b_conf = round(valid_b_probs[best_b_local].item() * 100, 1)
+
+    candidates = []
+    for rank_idx, (a_local_idx, a_conf) in enumerate(
+        zip(topk_a.indices.tolist(), topk_a.values.tolist())
+    ):
+        a_id = fa_mask[a_local_idx]
+        neg = leaf_to_neg.get((selected_feature_id, a_id, best_b_id))
+        if neg is None:
+            continue
+        neg_a, neg_b = neg
+        candidates.append({
+            "rank": rank_idx + 1,
+            "a_progress": id_to_a.get(a_id, f"a_{a_id}"),
+            "b_progress": id_to_b.get(best_b_id, f"b_{best_b_id}"),
+            "neg_a": neg_a,
+            "neg_b": neg_b,
+            "a_confidence": round(a_conf * 100, 1),
+            "b_confidence": best_b_conf,
+        })
+
+    top1 = candidates[0] if candidates else None
+    return {"feature_id": selected_feature_id, "a_candidates": candidates, "top1": top1}

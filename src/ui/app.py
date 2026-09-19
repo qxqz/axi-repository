@@ -24,7 +24,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.ui.clip_stage1 import DEFAULT_CLIP_CKPT, load_clip_model, predict_object_place
-from src.ui.inference import DEFAULT_CKPT_PATH, load_model, predict_video
+from src.ui.inference import DEFAULT_CKPT_PATH, load_model, predict_video, predict_video_with_feature
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
 logger = logging.getLogger(__name__)
@@ -385,7 +385,13 @@ def on_stage2(video_path, sf_ckpt, object_name, place_name):
 def on_feature_change(feature_choice):
     """feature 선택 변경 → a/b 드롭다운 갱신 (negligence 두 곳 초기화)."""
     if not feature_choice:
-        return gr.update(choices=[], value=None), gr.update(choices=[], value=None), gr.update(value=""), gr.update(value="")
+        return (
+            gr.update(choices=[], value=None),
+            gr.update(choices=[], value=None),
+            gr.update(value=""),
+            gr.update(value=""),
+            gr.update(value=""),  # rerank_status
+        )
     feature_name = feature_choice.split("  (")[0].strip()
     a_choices, b_choices = _ab_choices_for_feature(feature_name)
     return (
@@ -393,6 +399,114 @@ def on_feature_change(feature_choice):
         gr.update(choices=b_choices, value=b_choices[0] if b_choices else None),
         gr.update(value=""),
         gr.update(value=""),
+        gr.update(value=""),  # rerank_status 초기화
+    )
+
+
+def on_rerank_ab(video_path, sf_ckpt, object_name, place_name, feature_choice):
+    """Head B/C 재추론: 선택된 feature_id를 gt_hard conditioning으로 재추론.
+
+    Phase 11에서 학습된 GT-Conditioned 모델을 활용해 feature 확정 후
+    더 정확한 a/b 예측을 수행한다.
+    """
+    if video_path is None:
+        return (
+            gr.update(value="영상을 먼저 업로드하세요."),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+    if not feature_choice:
+        return (
+            gr.update(value="사고 특징을 먼저 선택하세요."),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    feature_name = feature_choice.split("  (")[0].strip()
+    feat_id = _name_to_id("feature", feature_name)
+    if feat_id < 0:
+        return (
+            gr.update(value=f"feature ID를 찾을 수 없음: {feature_name}"),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    if _MOCK_MODE:
+        a_choices, b_choices = _ab_choices_for_feature(feature_name)
+        status_msg = f"[Mock] '{feature_name}' 기준 A/B 재추론 완료"
+        return (
+            gr.update(value=status_msg),
+            gr.update(choices=a_choices, value=a_choices[0] if a_choices else None),
+            gr.update(choices=b_choices, value=b_choices[0] if b_choices else None),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    err = _ensure_sf(sf_ckpt)
+    if err:
+        return (
+            gr.update(value=f"오류: {err}"),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    obj_id = _name_to_id("object", object_name)
+    plc_id = _name_to_id("place", place_name)
+    group_id = _h_index["raw_gid_to_group_id"].get(obj_id * 15 + plc_id, 0)
+
+    try:
+        result = predict_video_with_feature(
+            video_path, _sf_ctx, group_id=group_id,
+            selected_feature_id=feat_id, top_k_ab=3,
+        )
+    except Exception as e:
+        return (
+            gr.update(value=f"재추론 오류: {e}"),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    candidates = result.get("a_candidates", [])
+    if not candidates:
+        return (
+            gr.update(value="유효한 a/b 조합이 없습니다."),
+            gr.update(),
+            gr.update(),
+            gr.update(value=""),
+            gr.update(value=""),
+        )
+
+    # 재추론 결과로 a_dd / b_dd를 Top-1으로 갱신하고, 목록은 Top-K 후보로 구성
+    top1 = candidates[0]
+    a_choices = [c["a_progress"] for c in candidates]
+    b_progress_val = top1["b_progress"]
+
+    # b 드롭다운: 해당 feature의 전체 유효 b 목록 유지, 재추론 Top-1으로 선택
+    _, all_b_choices = _ab_choices_for_feature(feature_name)
+
+    neg_html = _negligence_html(top1["neg_a"], top1["neg_b"])
+    conf_info = f"a: {top1['a_confidence']}% / b: {top1['b_confidence']}%"
+    status_msg = (
+        f"재추론 완료 — '{feature_name}' | A: {top1['a_progress']} | B: {b_progress_val} "
+        f"| 과실 {top1['neg_a']}:{top1['neg_b']} ({conf_info})"
+    )
+
+    return (
+        gr.update(value=status_msg),
+        gr.update(choices=a_choices, value=top1["a_progress"]),
+        gr.update(choices=all_b_choices, value=b_progress_val),
+        gr.update(value=neg_html),
+        gr.update(value=neg_html),
     )
 
 
@@ -469,10 +583,14 @@ def build_ui() -> gr.Blocks:
                 stage2_btn = gr.Button("사고 특징 분석 실행", variant="primary", size="sm")
                 status2    = gr.Markdown("")
                 feature_dd = gr.Dropdown(label="사고 특징", choices=[], value=None, interactive=True)
+
+                gr.Markdown("#### 3단계 — A/B 행동 재추론 (GT-Conditioned)")
+                rerank_btn    = gr.Button("선택된 특징으로 A/B 재추론", variant="secondary", size="sm")
+                rerank_status = gr.Markdown("")
                 a_dd       = gr.Dropdown(label="A 차량 행동", choices=[], value=None, interactive=True)
                 b_dd       = gr.Dropdown(label="B 차량 행동", choices=[], value=None, interactive=True)
 
-                # 좁은 화면 전용 — 2단계 바로 아래 과실비율
+                # 좁은 화면 전용 — 3단계 바로 아래 과실비율
                 neg_mobile = gr.HTML(value="", elem_classes=["neg-mobile"])
 
             # ── 오른쪽: 과실비율 + placeholder (넓은 화면만) ─────────────────
@@ -497,7 +615,13 @@ def build_ui() -> gr.Blocks:
         feature_dd.change(
             fn=on_feature_change,
             inputs=[feature_dd],
-            outputs=[a_dd, b_dd, neg_desktop, neg_mobile],
+            outputs=[a_dd, b_dd, neg_desktop, neg_mobile, rerank_status],
+        )
+        # 3단계: 선택된 feature로 Head B/C GT-Conditioned 재추론
+        rerank_btn.click(
+            fn=on_rerank_ab,
+            inputs=[video_input, sf_ckpt_input, object_dd, place_dd, feature_dd],
+            outputs=[rerank_status, a_dd, b_dd, neg_desktop, neg_mobile],
         )
         a_dd.change(fn=on_ab_change, inputs=[feature_dd, a_dd, b_dd], outputs=[neg_desktop, neg_mobile])
         b_dd.change(fn=on_ab_change, inputs=[feature_dd, a_dd, b_dd], outputs=[neg_desktop, neg_mobile])

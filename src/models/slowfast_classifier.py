@@ -275,29 +275,36 @@ class SlowFastHierarchicalClassifier(nn.Module):
         slow_frames: torch.Tensor,
         fast_frames: torch.Tensor,
         group_ids: torch.Tensor,
-        feature_ids: Optional[torch.Tensor] = None,  # Phase 8에서 미사용, 하위호환용
+        feature_ids: Optional[torch.Tensor] = None,
+        conditioning_mode: str = "soft",
     ) -> Dict[str, torch.Tensor]:
         """순전파.
 
-        Phase 8: teacher forcing 제거. feat_probs의 soft embedding으로
-        train/inference gap 완전 해소.
+        conditioning_mode에 따라 Head B/C의 feature conditioning 방식을 결정한다.
 
         Args:
             slow_frames: (B, T_slow, 3, H, W).
             fast_frames: (B, T_fast, 3, H, W).
             group_ids: (B,) int64 — (object, place) 그룹 id.
-            feature_ids: 미사용 (Phase 7 하위호환 유지용). 무시됨.
+            feature_ids: (B,) int64 — GT feature_id.
+                "gt_hard" / "topk_sample" 모드에서 사용.
+                "soft" 모드 및 추론 시에는 None 가능.
+            conditioning_mode: Head B/C conditioning 방식.
+                - "soft": feat_probs 가중합 (Phase 8/10 기본, 추론 시 기본값)
+                - "gt_hard": GT feature_id hard lookup (학습 시 p=0.8)
+                - "topk_sample": Top-3 중 랜덤 샘플링 (학습 시 p=0.2)
 
         Returns:
             {
-                "logits_feature": (B, num_features),   # 마스킹 적용 (추론용)
-                "logits_a":       (B, num_a_progress),  # 마스킹 적용 (추론용)
-                "logits_b":       (B, num_b_progress),  # 마스킹 적용 (추론용)
-                "logits_feature_raw": ...,              # 마스킹 미적용 (CE loss용)
+                "logits_feature": (B, num_features),      # 마스킹 적용 (추론용)
+                "logits_a":       (B, num_a_progress),    # 마스킹 적용 (추론용)
+                "logits_b":       (B, num_b_progress),    # 마스킹 적용 (추론용)
+                "logits_feature_raw": ...,                # 마스킹 미적용 (CE loss용)
                 "logits_a_raw":   ...,
                 "logits_b_raw":   ...,
-                "feat_probs":     (B, num_features),    # softmax (soft MAE loss용)
-                "a_probs":        (B, num_a_progress),  # softmax (soft MAE loss용)
+                "feat_probs":     (B, num_features),      # softmax (soft MAE loss용)
+                "a_probs":        (B, num_a_progress),    # softmax (soft MAE loss용)
+                "conditioning_ids": (B,),                 # 실제 conditioning에 쓰인 feature_id
             }
         """
         # 시각 특징 인코딩
@@ -313,19 +320,41 @@ class SlowFastHierarchicalClassifier(nn.Module):
         g_mask = self.group_feature_mask[group_ids]             # (B, num_features)
         logits_feature = logits_a_head.masked_fill(~g_mask, -1e9)
 
-        # ── Soft Embedding: feat_probs로 feature_embed 가중 합산 ──────
-        # teacher forcing 완전 제거 — 학습/추론 동일 경로
         feat_probs = F.softmax(logits_a_head, dim=1)            # (B, num_features)
-        f_emb = feat_probs @ self.feature_embed.weight          # (B, feature_embed_dim)
+
+        # ── Feature Conditioning (mode별 분기) ────────────────────────
+        if conditioning_mode == "gt_hard":
+            # GT feature_id를 직접 embedding lookup
+            # feature_ids는 반드시 전달되어야 함
+            assert feature_ids is not None, "gt_hard 모드는 feature_ids 필수"
+            f_emb = self.feature_embed(feature_ids)             # (B, feature_embed_dim)
+            conditioning_ids = feature_ids
+
+        elif conditioning_mode == "topk_sample":
+            # Top-3 중 하나를 랜덤 샘플링
+            B = logits_a_head.size(0)
+            top3_idx = feat_probs.topk(
+                min(3, feat_probs.size(1)), dim=1
+            ).indices                                            # (B, 3)
+            rand_col = torch.randint(
+                top3_idx.size(1), (B,), device=logits_a_head.device
+            )                                                    # (B,)
+            sampled_ids = top3_idx[torch.arange(B, device=logits_a_head.device), rand_col]
+            f_emb = self.feature_embed(sampled_ids)             # (B, feature_embed_dim)
+            conditioning_ids = sampled_ids
+
+        else:
+            # "soft": feat_probs 가중합 (Phase 8/10 방식, 추론 기본값)
+            f_emb = feat_probs @ self.feature_embed.weight      # (B, feature_embed_dim)
+            conditioning_ids = logits_feature.argmax(dim=1)
 
         # ── Head B: a_progress 분류 ───────────────────────────────────
         logits_b_head = self.head_b(
             torch.cat([visual, f_emb], dim=1)
         )                                                        # (B, num_a_progress)
 
-        # 추론용 마스킹: argmax feature의 유효 a_progress만 허용
-        feat_ids_argmax = logits_feature.argmax(dim=1)          # (B,)
-        fa_mask = self.feature_a_mask[feat_ids_argmax]          # (B, num_a_progress)
+        # 추론용 마스킹: conditioning feature의 유효 a_progress만 허용
+        fa_mask = self.feature_a_mask[conditioning_ids]         # (B, num_a_progress)
         logits_a_progress = logits_b_head.masked_fill(~fa_mask, -1e9)
 
         # ── Head C: b_progress 분류 ───────────────────────────────────
@@ -333,19 +362,20 @@ class SlowFastHierarchicalClassifier(nn.Module):
             torch.cat([visual, f_emb], dim=1)
         )                                                        # (B, num_b_progress)
 
-        # 추론용 마스킹: argmax feature의 유효 b_progress만 허용
-        fb_mask = self.feature_b_mask[feat_ids_argmax]          # (B, num_b_progress)
+        # 추론용 마스킹: conditioning feature의 유효 b_progress만 허용
+        fb_mask = self.feature_b_mask[conditioning_ids]         # (B, num_b_progress)
         logits_b_progress = logits_c_head.masked_fill(~fb_mask, -1e9)
 
         return {
-            "logits_feature": logits_feature,         # 마스킹 적용 (추론용)
-            "logits_a": logits_a_progress,            # 마스킹 적용 (추론용)
-            "logits_b": logits_b_progress,            # 마스킹 적용 (추론용)
-            "logits_feature_raw": logits_a_head,      # 마스킹 미적용 (CE loss용)
-            "logits_a_raw": logits_b_head,            # 마스킹 미적용 (CE loss용)
-            "logits_b_raw": logits_c_head,            # 마스킹 미적용 (CE loss용)
-            "feat_probs": feat_probs,                 # soft MAE loss용
-            "a_probs": F.softmax(logits_b_head, dim=1),  # soft MAE loss용
+            "logits_feature": logits_feature,                   # 마스킹 적용 (추론용)
+            "logits_a": logits_a_progress,                      # 마스킹 적용 (추론용)
+            "logits_b": logits_b_progress,                      # 마스킹 적용 (추론용)
+            "logits_feature_raw": logits_a_head,                # 마스킹 미적용 (CE loss용)
+            "logits_a_raw": logits_b_head,                      # 마스킹 미적용 (CE loss용)
+            "logits_b_raw": logits_c_head,                      # 마스킹 미적용 (CE loss용)
+            "feat_probs": feat_probs,                           # soft MAE loss용
+            "a_probs": F.softmax(logits_b_head, dim=1),         # soft MAE loss용
+            "conditioning_ids": conditioning_ids,               # 실제 conditioning feature_id
         }
 
     def freeze_backbone(self) -> None:
