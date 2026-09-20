@@ -504,6 +504,8 @@ def main() -> None:
                         help="디버그 모드 (100샘플, 3 epoch)")
     parser.add_argument("--split", default="Training",
                         choices=["Training", "Validation"])
+    parser.add_argument("--resume", type=str, default=None,
+                        help="warm-start 체크포인트 경로 (미지정 시 CONFIG 기본값 사용)")
     args = parser.parse_args()
 
     set_seed(CONFIG["seed"])
@@ -511,6 +513,8 @@ def main() -> None:
     logger.info(f"Device: {device}")
 
     cfg = CONFIG.copy()
+    if args.resume:
+        cfg["resume_ckpt"] = args.resume
     if args.debug:
         cfg["epochs"] = 3
         cfg["freeze_epochs"] = 0
