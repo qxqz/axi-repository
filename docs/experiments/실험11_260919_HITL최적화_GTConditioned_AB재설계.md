@@ -71,22 +71,37 @@ Phase 10까지의 구조적 분석을 통해 **A/B Head 학습 방식의 근본�
 | Job ID | 구분 | 노드 | 결과 | 비고 |
 |--------|------|------|------|------|
 | ~~142593~~ | Full 학습 | moana-u4 | **취소** | warm-start 경로 오류 (best_feat_top3.pt → phase10_3_best.pt 수정) |
-| **142595** | Full 학습 | moana-u4 | 실행 중 | Phase 10-3 best warm-start 정상 확인, GT-Conditioned p=0.8, Soft MAE 비활성 |
+| **142595** | Full 학습 | moana-u4 | **완료(타임아웃)** | Epoch 31까지 진행, best: MAE=20.73/a_acc=0.5453/b_acc=0.5336 (Epoch 28) |
+| **TBD** | warm-start 재학습 | moana-u4 | 제출 예정 | 142595 best_mae.pt(Epoch 28) warm-start, `scripts/phase11_warmstart_slurm.sh` |
+
+### Job 142595 주요 에폭 결과
+
+| Epoch | MAE | feat_top3 | a_acc | b_acc | a_oracle | 비고 |
+|-------|-----|-----------|-------|-------|----------|------|
+| 1 | 22.90 | 0.9051 | 0.5037 | 0.4781 | 0.7186 | **best feat_top3** |
+| 7 | 21.97 | 0.8966 | 0.5304 | 0.4984 | 0.7281 | |
+| 17 | 21.71 | 0.8977 | 0.5229 | 0.5080 | 0.7132 | |
+| **28** | **20.73** | 0.8966 | **0.5453** | **0.5336** | 0.7175 | **best MAE / best feat_acc** |
+| 31 | 22.39 | 0.8923 | 0.5293 | 0.5155 | 0.7068 | 타임아웃 종료 |
+
+- feat_top3 best는 Epoch 1(0.9051) — Phase 10-3(0.9035) 수준 유지
+- a/b_acc Phase 10-3(0.488/0.466) 대비 개선 확인 (GT conditioning 효과)
+- oracle(0.71~0.73) ≫ standard(0.52~0.54) — HITL 전문가 선택 효과 검증
 
 ---
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- **전제 조건**: Job 142225 (Phase 10-3) 결과 확인 후 진행
-  - feat_top3_recall이 0.90 이상이면 Phase 10 warm-start
-  - 개선 없으면 Phase 11 바로 진행
 - **성공 기준**:
-  - a_acc > 50%
-  - feat_top3_recall 유지 (> 85%)
-  - HITL 선택 후 neg_coverage ±10 > 90%
+  - a_acc > 50% → **달성 (0.5453)** ✅
+  - feat_top3_recall 유지 (> 85%) → **달성 (0.9051)** ✅
+  - HITL 선택 후 neg_coverage ±10 > 90% → 미달 (0.86)
+- **warm-start 재학습**: best_mae.pt(Epoch 28) 기준으로 추가 학습
+  - a/b_acc 0.60 목표 달성 여부 확인
+  - feat_top3 0.90 유지 여부 모니터링
 
 ---
 
-**상태**: 학습 중 (Job 142595, moana-u4)
+**상태**: warm-start 재학습 제출 예정 (Job TBD)
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-20
+**마지막 업데이트**: 2026-09-21
