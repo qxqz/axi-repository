@@ -72,7 +72,7 @@ Phase 10까지의 구조적 분석을 통해 **A/B Head 학습 방식의 근본�
 |--------|------|------|------|------|
 | ~~142593~~ | Full 학습 | moana-u4 | **취소** | warm-start 경로 오류 (best_feat_top3.pt → phase10_3_best.pt 수정) |
 | **142595** | Full 학습 | moana-u4 | **완료(타임아웃)** | Epoch 31까지 진행, best: MAE=20.73/a_acc=0.5453/b_acc=0.5336 (Epoch 28) |
-| **TBD** | warm-start 재학습 | moana-u4 | 제출 예정 | 142595 best_mae.pt(Epoch 28) warm-start, `scripts/phase11_warmstart_slurm.sh` |
+| **142802** | warm-start 재학습 | moana-u4 | 실행 중 | 142595 best_mae.pt(Epoch 28) warm-start, 2026-09-21 제출, `scripts/phase11_warmstart_slurm.sh` |
 
 ### Job 142595 주요 에폭 결과
 
@@ -102,6 +102,6 @@ Phase 10까지의 구조적 분석을 통해 **A/B Head 학습 방식의 근본�
 
 ---
 
-**상태**: warm-start 재학습 제출 예정 (Job TBD)
+**상태**: warm-start 재학습 실행 중 (Job 142802, moana-u4)
 **담당자**: Claude Code AI
 **마지막 업데이트**: 2026-09-21
