@@ -786,13 +786,30 @@ def main() -> None:
 
     # ── 학습 루프 ──────────────────────────────────────────────────────
     logger.info("[Step 7] 학습 시작")
-    best_top3_recall = 0.9003  # Phase 10-2 Job 141922 Ep25 best
+    # 각 지표별 best 초기값 (0에서 시작해 Ep1부터 저장)
+    best_top3_recall = 0.0
+    best_neg_cov10   = 0.0
+    best_feat_acc    = 0.0
+    best_mae         = float("inf")
     best_epoch = 0
     patience_counter = 0
     history = []
     optimizer = make_optimizer()
-    ckpt_name = "phase10_3_best.pt"
     prev_feat_acc = 0.0  # Curriculum soft MAE용
+
+    ckpt_dir = Path(cfg["checkpoint_dir"])
+
+    def _save_ckpt(filename: str, tag: str, epoch: int, metric_val: float) -> None:
+        """지표 best 갱신 시 체크포인트 저장."""
+        path = ckpt_dir / filename
+        torch.save({
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "val_metrics": val_metrics,
+            "config": cfg,
+        }, str(path))
+        logger.info(f"  ✓ [{tag}] best 저장 → {filename} ({metric_val:.4f})")
 
     for epoch in range(1, cfg["epochs"] + 1):
         update_backbone_lr(optimizer, epoch)
@@ -822,6 +839,8 @@ def main() -> None:
             f"Epoch {epoch}/{cfg['epochs']} | loss={train_loss:.4f} | "
             f"MAE={val_metrics['mae']:.2f} | "
             f"feat_acc={val_metrics['feature_acc']:.4f} | "
+            f"a_acc={val_metrics['a_acc']:.4f} | "
+            f"b_acc={val_metrics['b_acc']:.4f} | "
             f"feat_top3={val_metrics['feat_top3_recall']:.4f} | "
             f"neg_cov10={val_metrics['neg_coverage_10_top3']:.4f} | "
             f"time={elapsed:.1f}s"
@@ -829,24 +848,36 @@ def main() -> None:
 
         history.append({"epoch": epoch, "train_loss": train_loss, **val_metrics})
 
-        # best 기준: feature_top3_recall (HITL 핵심 지표)
+        # 지표별 best 갱신 — 하나라도 갱신 시 저장
+        saved_any = False
+
         top3_recall = val_metrics["feat_top3_recall"]
         if top3_recall > best_top3_recall:
             best_top3_recall = top3_recall
             best_epoch = epoch
+            _save_ckpt("best_feat_top3.pt", "feat_top3", epoch, top3_recall)
+            saved_any = True
+
+        neg_cov = val_metrics["neg_coverage_10_top3"]
+        if neg_cov > best_neg_cov10:
+            best_neg_cov10 = neg_cov
+            _save_ckpt("best_neg_cov10.pt", "neg_cov10", epoch, neg_cov)
+            saved_any = True
+
+        cur_mae = val_metrics["mae"]
+        if cur_mae < best_mae:
+            best_mae = cur_mae
+            _save_ckpt("best_mae.pt", "MAE", epoch, cur_mae)
+            saved_any = True
+
+        cur_feat_acc = val_metrics["feature_acc"]
+        if cur_feat_acc > best_feat_acc:
+            best_feat_acc = cur_feat_acc
+            _save_ckpt("best_feat_acc.pt", "feat_acc", epoch, cur_feat_acc)
+            saved_any = True
+
+        if saved_any:
             patience_counter = 0
-            ckpt_path = Path(cfg["checkpoint_dir"]) / ckpt_name
-            torch.save({
-                "epoch": epoch,
-                "model_state": model.state_dict(),
-                "optimizer_state": optimizer.state_dict(),
-                "val_metrics": val_metrics,
-                "config": cfg,
-            }, str(ckpt_path))
-            logger.info(
-                f"  ✓ Best checkpoint 저장 "
-                f"(feat_top3_recall={top3_recall:.4f}, MAE={val_metrics['mae']:.2f})"
-            )
         else:
             patience_counter += 1
             if patience_counter >= cfg["patience"]:
@@ -854,13 +885,19 @@ def main() -> None:
                 break
 
     # ── 최종 평가 ──────────────────────────────────────────────────────
-    logger.info("[Step 8] 최종 평가 (best checkpoint)")
-    ckpt = torch.load(
-        str(Path(cfg["checkpoint_dir"]) / ckpt_name),
-        map_location=device,
-        weights_only=True,
-    )
-    model.load_state_dict(ckpt["model_state"])
+    # feat_top3 best 파일 기준으로 최종 평가 (없으면 현재 모델 그대로 평가)
+    logger.info("[Step 8] 최종 평가 (best_feat_top3 checkpoint 기준)")
+    best_ckpt_path = ckpt_dir / "best_feat_top3.pt"
+    if best_ckpt_path.exists():
+        ckpt = torch.load(
+            str(best_ckpt_path),
+            map_location=device,
+            weights_only=True,
+        )
+        model.load_state_dict(ckpt["model_state"])
+        logger.info(f"  best_feat_top3.pt 로드 완료 (epoch={ckpt.get('epoch', '?')})")
+    else:
+        logger.warning("  best_feat_top3.pt 없음 — 현재 모델 상태로 평가")
 
     final_metrics = evaluate(model, val_loader, device, h_index)
     final_metrics["best_epoch"] = best_epoch
@@ -870,10 +907,12 @@ def main() -> None:
     final_metrics["phase9_neg_coverage_10"] = 0.742   # Phase 8 측정값
 
     print("\n" + "=" * 70)
-    print("=== Phase 10 최종 평가 결과 ===")
+    print("=== Phase 10-3 최종 평가 결과 ===")
     print(f"  MAE (negligence_A):     {final_metrics['mae']:.4f}  "
           f"(Phase 9={33.63:.2f} / random={27.0:.1f})")
     print(f"  Feature 분류 정확도:    {final_metrics['feature_acc']:.4f}")
+    print(f"  A 움직임 정확도:        {final_metrics['a_acc']:.4f}")
+    print(f"  B 움직임 정확도:        {final_metrics['b_acc']:.4f}")
     print(f"  Feature Top-3 Recall:   {final_metrics['feat_top3_recall']:.4f}  "
           f"(Phase 8 기준 ~0.75)")
     print(f"  Feature Top-5 Recall:   {final_metrics['feat_top5_recall']:.4f}")
