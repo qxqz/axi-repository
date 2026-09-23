@@ -1,19 +1,25 @@
-"""Phase 12: LR Scheduler + Soft MAE 활성화.
+"""Phase 12 (v2): Cold-start + LR Scheduler + Soft MAE 활성화.
 
-Phase 11 대비 핵심 변경사항:
-    1. ReduceLROnPlateau 스케줄러 추가:
-       - MAE 기준으로 patience=5 epoch 개선 없으면 LR × 0.5
-       - backbone warmup 완료 후부터 적용
-       → Phase 11의 LR 고정으로 인한 oscillation 억제
+Job 143016 분석 결과 (Phase 12 warm-start):
+    - best_epoch=1 → Phase 11 체크포인트가 이미 포화 상태
+    - LR Scheduler / Soft MAE 효과 검증 불가 (early stop이 너무 빨리)
 
-    2. Soft MAE 활성화 (loss_w_soft_mae_max=0.1):
-       - feat_acc >= 0.65 달성 시 활성화 (Phase 11 수준 기준)
-       - ramp 구간: 0.65 → 0.80 (선형 증가)
-       → 직접적인 negligence supervision 추가
+Phase 12 v2 변경사항 (cold-start 재설계):
+    1. warm-start 제거: 처음부터 학습
+       → 포화 문제 우회, LR Scheduler/Soft MAE 효과 온전히 검증
 
-    3. warm-start: Phase 11 best_mae.pt (Epoch 20, MAE=21.14)
+    2. freeze_epochs=3 추가:
+       - 처음 3 epoch: backbone 완전 동결, head만 학습
+       → cold-start 초반 backbone 교란 방지
 
-    4. 에폭 로그에 head_lr 출력 추가 (LR 변화 추적용)
+    3. backbone_warmup_epochs: 3 → 5 (더 천천히 unfreeze)
+
+    4. lr_head: 3e-4 → 1e-3 (cold-start이므로 head LR 올림)
+
+    5. epochs: 40 → 60, patience: 10 → 15, scheduler_patience: 5 → 7
+       → cold-start는 수렴에 더 많은 epoch 필요
+
+    6. ReduceLROnPlateau + Soft MAE (w=0.1): 그대로 유지
 """
 
 import argparse
@@ -71,8 +77,8 @@ CONFIG = {
     "history_json": "/data/cyclamen/repos/202609/outputs/phase12_car_history.json",
     # 사고 객체 필터 (0=차대차)
     "object_id": 0,
-    # warm-start: Phase 11 best_mae.pt (Epoch 20, MAE=21.14)
-    "resume_ckpt": "/data/cyclamen/repos/202609/outputs/checkpoints/phase11_car/best_mae.pt",
+    # warm-start 없음 (cold-start): Job 143016에서 Phase 11 포화 확인 후 제거
+    "resume_ckpt": None,
     # 모델 하이퍼파라미터 (Phase 11과 동일)
     "t_slow": 8,
     "t_fast": 32,
@@ -81,33 +87,33 @@ CONFIG = {
     "group_embed_dim": 32,
     "feature_embed_dim": 64,
     "dropout": 0.3,
-    # 학습
-    "epochs": 40,
-    "freeze_epochs": 0,
-    "backbone_warmup_epochs": 3,
+    # 학습 (cold-start 조정)
+    "epochs": 60,                   # 40 → 60 (처음부터 학습)
+    "freeze_epochs": 3,             # 0 → 3 (초반 3ep backbone 완전 동결)
+    "backbone_warmup_epochs": 5,    # 3 → 5 (천천히 unfreeze)
     "batch_size": 2,
     "grad_accum_steps": 4,
-    "lr_head": 3e-4,
+    "lr_head": 1e-3,                # 3e-4 → 1e-3 (cold-start head LR)
     "lr_backbone": 1e-5,
     "weight_decay": 1e-4,
     "val_ratio": 0.2,
     "num_workers": 2,
-    "patience": 10,
+    "patience": 15,                 # 10 → 15
     # GT conditioning 스케줄 (Phase 11과 동일)
     "gt_hard_prob": 0.8,
     # FocalLoss
     "focal_gamma": 2.0,
     "focal_alpha_cap": 100,
     # LR Scheduler (ReduceLROnPlateau)
-    "scheduler_patience": 5,       # 5 epoch 개선 없으면 LR 감소
+    "scheduler_patience": 7,       # 5 → 7 (cold-start 초반 불안정 구간 여유)
     "scheduler_factor": 0.5,       # LR × 0.5
     "scheduler_min_lr": 1e-6,      # 최소 LR (backbone/head 공통)
-    # Soft MAE 활성화 (Phase 11: 0.0 → Phase 12: 0.1)
+    # Soft MAE 활성화 (feat_acc >= 0.65 시 활성화)
     "loss_w_feature": 1.0,
     "loss_w_a": 1.0,
     "loss_w_b": 1.0,
     "loss_w_soft_mae_max": 0.1,
-    "soft_mae_min_feat_acc": 0.65,  # Phase 11 feat_acc 0.69~0.71 달성 기준으로 상향
+    "soft_mae_min_feat_acc": 0.65,
     # 재현성
     "seed": 42,
 }
@@ -682,10 +688,18 @@ def main() -> None:
         )
 
     def update_backbone_lr(optimizer: torch.optim.Adam, epoch: int) -> None:
-        """backbone warmup: epoch 1~3은 선형 증가, 이후 고정."""
+        """backbone LR 스케줄:
+        - epoch <= freeze_epochs: backbone 완전 동결 (lr=0)
+        - freeze_epochs < epoch <= freeze_epochs + warmup_epochs: 선형 증가
+        - 이후: scheduler가 관리 (최솟값 보호만)
+        """
+        freeze_ep = cfg["freeze_epochs"]
         warmup_ep = cfg["backbone_warmup_epochs"]
-        if epoch <= warmup_ep:
-            ratio = epoch / warmup_ep
+        warmup_end = freeze_ep + warmup_ep
+        if epoch <= freeze_ep:
+            optimizer.param_groups[0]["lr"] = 0.0
+        elif epoch <= warmup_end:
+            ratio = (epoch - freeze_ep) / warmup_ep
             optimizer.param_groups[0]["lr"] = cfg["lr_backbone"] * ratio
         else:
             # warmup 완료 후에는 scheduler가 관리 — 최솟값 보호만
@@ -767,8 +781,9 @@ def main() -> None:
         history.append({"epoch": epoch, "train_loss": train_loss, **val_metrics,
                         "head_lr": head_lr, "backbone_lr": backbone_lr})
 
-        # backbone warmup 완료 후부터 LR scheduler 적용
-        if epoch > cfg["backbone_warmup_epochs"]:
+        # backbone freeze+warmup 완료 후부터 LR scheduler 적용
+        warmup_end = cfg["freeze_epochs"] + cfg["backbone_warmup_epochs"]
+        if epoch > warmup_end:
             scheduler.step(val_metrics["mae"])
 
         saved_any = False

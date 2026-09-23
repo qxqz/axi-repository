@@ -1,13 +1,13 @@
 #!/usr/bin/bash
 
-#SBATCH -J phase12-car
+#SBATCH -J phase12-car-v2
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u4
 #SBATCH -t 1-0
-#SBATCH -o logs/%A-phase12-car.out
+#SBATCH -o logs/%A-phase12-car-v2.out
 
 echo "======== Job Started ========"
 echo "Job ID: $SLURM_JOB_ID"
@@ -27,11 +27,11 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase12_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# Phase 12 warm-start: Phase 11 best_mae.pt (Epoch 20, MAE=21.14, a_acc=0.5506)
-WARMSTART_CKPT="${REPO_ROOT}/outputs/checkpoints/phase11_car/best_mae.pt"
-echo "warm-start 체크포인트: ${WARMSTART_CKPT}"
+# Phase 12 v2: cold-start (warm-start 제거)
+# Job 143016에서 Phase 11 체크포인트 포화 확인 → resume 없이 처음부터 학습
+echo "cold-start 모드: warm-start 없음"
 
-python -u src/phase12_train.py --split Training --resume "${WARMSTART_CKPT}"
+python -u src/phase12_train.py --split Training
 
 EXIT_CODE=$?
 echo "======== Job Result ========"
@@ -44,5 +44,5 @@ else
     echo "Job failed with exit code: ${EXIT_CODE}"
 fi
 
-echo "======== Phase 12 Car Job Finished ========"
+echo "======== Phase 12 Car v2 (cold-start) Job Finished ========"
 echo "Time: $(date)"
