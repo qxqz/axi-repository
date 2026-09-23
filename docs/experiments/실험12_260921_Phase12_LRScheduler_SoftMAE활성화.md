@@ -76,24 +76,78 @@ Job 142802 (Phase 11 warm-start, Epoch 26) 분석 결과:
 | b_acc | 0.5389 | **> 0.60** |
 | neg_coverage ±10 | 0.8870 | **> 0.90** |
 
-### 3.2 실험 이력
+### 3.2 Phase 12 v2: Cold-start 재설계 (2026-09-23)
+
+Job 143016 분석 결과, warm-start 체크포인트 포화로 LR Scheduler/Soft MAE 효과 검증 불가 → cold-start로 재설계.
+
+| 항목 | Phase 12 v1 (Job 143016) | Phase 12 v2 (cold-start) |
+|------|--------------------------|--------------------------|
+| warm-start | Phase 11 Ep20 | **없음 (cold-start)** |
+| freeze_epochs | 0 | **3** |
+| backbone_warmup_epochs | 3 | **5** |
+| lr_head | 3e-4 | **1e-3** |
+| epochs | 40 | **60** |
+| patience | 10 | **15** |
+| scheduler_patience | 5 | **7** |
+
+### 3.3 실험 이력
 
 | Job ID | 구분 | 노드 | 결과 | 비고 |
 |--------|------|------|------|------|
-| — | — | — | — | 제출 예정 |
+| **143016** | Phase 12 첫 제출 (warm-start Phase11 Ep20) | moana-u3 | **완료 (Early Stop Ep19)** | best_epoch=1, MAE=20.96 |
+
+### 3.3 Job 143016 상세 결과
+
+| 지표 | Phase 11 (기준) | Phase 12 결과 | 목표 | 달성 여부 |
+|------|----------------|--------------|------|----------|
+| MAE | 21.14 | **20.96** | < 20.0 | ❌ 미달 (0.96 차이) |
+| feat_top3_recall | 0.9094 | **0.9025** | ≥ 0.90 유지 | ✅ |
+| a_acc | 0.5506 | **0.5458** | > 0.60 | ❌ |
+| b_acc | 0.5389 | **0.5341** | > 0.60 | ❌ |
+| neg_cov10 | 0.8870 | **0.8721** | > 0.90 | ❌ |
+| feat_acc | — | **0.7106** | — | — |
+| a_acc_oracle | — | **0.7340** | — | — |
+| b_acc_oracle | — | **0.7036** | — | — |
+| within_10 | — | **0.6445** | — | — |
+| within_20 | — | **0.7111** | — | — |
+
+- **최종 로그**: Epoch 19에서 Early Stop (patience=10 소진)
+- **best_epoch=1**: warm-start 직후 Epoch 1이 best → 이후 지속 악화
+- **출력 파일**:
+  - `outputs/phase12_car_eval.json`
+  - `outputs/phase12_car_history.json`
 
 ---
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- **성공 기준**:
-  - MAE < 20.0
-  - a_acc > 0.60
-  - feat_top3_recall ≥ 0.90 유지
-- **다음 작업**: Job 제출 후 Epoch 10 시점 중간 확인
+### 4.1 핵심 문제 분석
+
+**best_epoch=1이 가장 치명적인 신호**:  
+warm-start 이후 Epoch 1에서 peak, 이후 19 epoch 동안 계속 저하 → **Phase 11 체크포인트가 이미 과적합/포화 상태**임을 시사.
+
+| 항목 | 분석 |
+|------|------|
+| LR Scheduler 효과 | head_lr=1.50e-04 (Epoch 19까지 거의 감소 안 함) → patience=5 조건이 충족되지 않거나 LR decay가 너무 늦게 작동 |
+| Soft MAE 활성화 | feat_acc=0.70 (≥0.65 조건 달성) → 활성화됐지만 MAE 개선 효과 미미 |
+| a/b_acc 변화 | Phase 11 대비 오히려 미세 하락 (0.55→0.54) → oscillation 해소 안 됨 |
+| neg_cov10 하락 | 0.8870 → 0.8721, Phase 10-3 수준으로 후퇴 |
+
+### 4.2 가설 검증 결과
+
+- **ReduceLROnPlateau 가설**: ❌ **효과 미검증** — warm-start 직후 악화로 LR decay 기회 없이 early stop
+- **Soft MAE 가설**: ❌ **효과 미검증** — feat_acc는 달성했으나 MAE 개선 미미
+- **근본 원인 재검토**: Phase 11 best_mae.pt 자체가 포화 상태일 가능성
+
+### 4.3 다음 실험 방향 (Phase 13 후보)
+
+1. **Cold-start 재학습**: Phase 11 checkpoint 없이 처음부터, ReduceLROnPlateau + Soft MAE 적용
+   - warm-start 포화 문제 우회
+2. **Phase 10-3 best에서 warm-start**: Phase 11보다 덜 수렴된 체크포인트 사용
+3. **Label smoothing + 더 강한 정규화**: a/b_acc oscillation의 근본 해결
 
 ---
 
-**상태**: 구현 완료, Slurm 제출 대기
+**상태**: 완료 (Early Stop, best_epoch=1)
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-21
+**마지막 업데이트**: 2026-09-23
