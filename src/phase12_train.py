@@ -649,17 +649,19 @@ def main() -> None:
     ).to(device)
 
     resume_path = cfg.get("resume_ckpt")
+    _resume_ckpt_data: Optional[dict] = None  # optimizer/scheduler 복원용
     if resume_path and Path(resume_path).exists():
-        logger.info(f"  warm-start: {resume_path}")
+        logger.info(f"  resume: {resume_path}")
         ckpt = torch.load(resume_path, map_location=device, weights_only=True)
         missing, unexpected = model.load_state_dict(ckpt["model_state"], strict=False)
         if missing:
             logger.warning(f"  missing keys: {missing[:5]}")
         if unexpected:
             logger.warning(f"  unexpected keys: {unexpected[:5]}")
-        logger.info("  ✓ Phase 11 가중치 로드 완료")
+        _resume_ckpt_data = ckpt
+        logger.info(f"  ✓ 가중치 로드 완료 (saved epoch={ckpt.get('epoch', '?')})")
     else:
-        logger.warning(f"  warm-start 체크포인트 없음: {resume_path}")
+        logger.warning(f"  체크포인트 없음: {resume_path}")
 
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -709,13 +711,6 @@ def main() -> None:
 
     # ── 학습 루프 ──────────────────────────────────────────────────────
     logger.info("[Step 7] 학습 시작")
-    best_top3_recall = 0.0
-    best_neg_cov10 = 0.0
-    best_feat_acc = 0.0
-    best_mae = float("inf")
-    best_epoch = 0
-    patience_counter = 0
-    history = []
     optimizer = make_optimizer()
 
     # ReduceLROnPlateau: MAE 기준, backbone warmup 완료 후부터 적용
@@ -728,8 +723,56 @@ def main() -> None:
     )
 
     prev_feat_acc = 0.0
+    start_epoch = 1
+    best_top3_recall = 0.0
+    best_neg_cov10 = 0.0
+    best_feat_acc = 0.0
+    best_mae = float("inf")
+    best_epoch = 0
+    patience_counter = 0
+    history = []
 
     ckpt_dir = Path(cfg["checkpoint_dir"])
+
+    # resume: optimizer/scheduler/epoch 복원
+    if _resume_ckpt_data is not None:
+        if "optimizer_state" in _resume_ckpt_data:
+            optimizer.load_state_dict(_resume_ckpt_data["optimizer_state"])
+            logger.info("  ✓ optimizer 상태 복원")
+        if "scheduler_state" in _resume_ckpt_data:
+            scheduler.load_state_dict(_resume_ckpt_data["scheduler_state"])
+            logger.info("  ✓ scheduler 상태 복원")
+        saved_epoch = _resume_ckpt_data.get("epoch", 0)
+        start_epoch = saved_epoch + 1
+        # 저장된 val_metrics에서 best 초기값 복원 (patience 계산 연속성)
+        saved_metrics = _resume_ckpt_data.get("val_metrics", {})
+        if saved_metrics:
+            prev_feat_acc = saved_metrics.get("feature_acc", 0.0)
+        # best_* 값은 체크포인트 파일들을 스캔하여 복원
+        for fname, attr in [
+            ("best_feat_top3.pt", "best_top3_recall"),
+            ("best_neg_cov10.pt", "best_neg_cov10"),
+            ("best_mae.pt", "best_mae"),
+            ("best_feat_acc.pt", "best_feat_acc"),
+        ]:
+            p = ckpt_dir / fname
+            if p.exists():
+                c = torch.load(str(p), map_location="cpu", weights_only=True)
+                m = c.get("val_metrics", {})
+                if attr == "best_top3_recall":
+                    best_top3_recall = m.get("feat_top3_recall", 0.0)
+                    best_epoch = max(best_epoch, c.get("epoch", 0))
+                elif attr == "best_neg_cov10":
+                    best_neg_cov10 = m.get("neg_coverage_10_top3", 0.0)
+                elif attr == "best_mae":
+                    best_mae = m.get("mae", float("inf"))
+                elif attr == "best_feat_acc":
+                    best_feat_acc = m.get("feature_acc", 0.0)
+        logger.info(
+            f"  resume: Ep{start_epoch}부터 재시작 | "
+            f"best_mae={best_mae:.2f} best_top3={best_top3_recall:.4f} "
+            f"best_feat_acc={best_feat_acc:.4f} best_neg_cov10={best_neg_cov10:.4f}"
+        )
 
     def _save_ckpt(filename: str, tag: str, epoch: int, metric_val: float) -> None:
         path = ckpt_dir / filename
@@ -743,7 +786,7 @@ def main() -> None:
         }, str(path))
         logger.info(f"  ✓ [{tag}] best 저장 → {filename} ({metric_val:.4f})")
 
-    for epoch in range(1, cfg["epochs"] + 1):
+    for epoch in range(start_epoch, cfg["epochs"] + 1):
         update_backbone_lr(optimizer, epoch)
         backbone_lr = optimizer.param_groups[0]["lr"]
         head_lr = optimizer.param_groups[1]["lr"]

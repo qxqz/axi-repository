@@ -1,13 +1,13 @@
 #!/usr/bin/bash
 
-#SBATCH -J phase12-car-v2
+#SBATCH -J phase12-car-v3
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u4
 #SBATCH -t 1-0
-#SBATCH -o logs/%A-phase12-car-v2.out
+#SBATCH -o logs/%A-phase12-car-v3.out
 
 echo "======== Job Started ========"
 echo "Job ID: $SLURM_JOB_ID"
@@ -27,11 +27,14 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase12_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# Phase 12 v2: cold-start (warm-start 제거)
-# Job 143016에서 Phase 11 체크포인트 포화 확인 → resume 없이 처음부터 학습
-echo "cold-start 모드: warm-start 없음"
+# Phase 12 v2: Job 143426 타임아웃 후 best_mae.pt (Ep23, MAE=29.88)부터 재시작
+# optimizer/scheduler/epoch 상태 완전 복원
+CKPT_DIR=/data/cyclamen/repos/202609/outputs/checkpoints/phase12_car
+RESUME_CKPT="${CKPT_DIR}/best_mae.pt"
 
-python -u src/phase12_train.py --split Training
+echo "resume 모드: ${RESUME_CKPT}"
+
+python -u src/phase12_train.py --split Training --resume "${RESUME_CKPT}"
 
 EXIT_CODE=$?
 echo "======== Job Result ========"
