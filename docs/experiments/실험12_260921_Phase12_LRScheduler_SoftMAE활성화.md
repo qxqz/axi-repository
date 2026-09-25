@@ -95,6 +95,8 @@ Job 143016 분석 결과, warm-start 체크포인트 포화로 LR Scheduler/Soft
 | Job ID | 구분 | 노드 | 결과 | 비고 |
 |--------|------|------|------|------|
 | **143016** | Phase 12 첫 제출 (warm-start Phase11 Ep20) | moana-u3 | **완료 (Early Stop Ep19)** | best_epoch=1, MAE=20.96 |
+| **143426** | Phase 12 v2 cold-start | moana-u4 | **타임아웃 (Ep30)** | best Ep23: MAE=29.88, feat_acc=0.5602 |
+| **143568** | Phase 12 v3 resume (Ep24~) | moana-u4 | **타임아웃 (Ep55 진행 중 중단)** | best Ep41: MAE=28.53, feat_acc=0.6141, LR 2.5e-4까지 decay됨, Soft MAE 미활성 |
 
 ### 3.3 Job 143016 상세 결과
 
@@ -139,15 +141,26 @@ warm-start 이후 Epoch 1에서 peak, 이후 19 epoch 동안 계속 저하 → *
 - **Soft MAE 가설**: ❌ **효과 미검증** — feat_acc는 달성했으나 MAE 개선 미미
 - **근본 원인 재검토**: Phase 11 best_mae.pt 자체가 포화 상태일 가능성
 
-### 4.3 다음 실험 방향 (Phase 13 후보)
+### 4.3 Phase 12 cold-start (v2/v3) 최종 분석 (2026-09-25)
 
-1. **Cold-start 재학습**: Phase 11 checkpoint 없이 처음부터, ReduceLROnPlateau + Soft MAE 적용
-   - warm-start 포화 문제 우회
-2. **Phase 10-3 best에서 warm-start**: Phase 11보다 덜 수렴된 체크포인트 사용
-3. **Label smoothing + 더 강한 정규화**: a/b_acc oscillation의 근본 해결
+| Job | Epoch 범위 | best MAE | feat_acc 최고 | Soft MAE | LR 최종 |
+|-----|-----------|----------|--------------|----------|---------|
+| 143426 (v2) | Ep1~30 | 29.88 (Ep23) | 0.5885 | 미활성 | 1e-3 |
+| 143568 (v3) | Ep24~55 | **28.53 (Ep41)** | 0.6237 | 미활성 | 2.5e-4 |
+
+- **cold-start 결론**: feat_acc 0.65 벽 돌파 실패 → Soft MAE 60 에폭 내내 미활성
+- LR이 2.5e-4까지 내려갔으나 MAE 28대 정체 → 이 체크포인트에서 더 이상 개선 불가 판단
+
+### 4.4 다음 실험 방향 → Phase 13 확정
+
+**Phase 10-3 best_feat_top3.pt에서 warm-start** (2026-09-25 확정):
+- 출발점: feat_acc=66.2%, MAE=23.70 → Soft MAE 즉시 활성화 가능
+- Phase 11/12 포화 체크포인트를 모두 우회
+- Phase 12 설정(LR Scheduler, GT-conditioning) 그대로 적용
+- 스크립트: `scripts/phase12_train_car_slurm.sh` (job명: phase13-car)
 
 ---
 
-**상태**: 완료 (Early Stop, best_epoch=1)
+**상태**: cold-start 실험 종료, Phase 13으로 전환
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-23
+**마지막 업데이트**: 2026-09-25

@@ -1,13 +1,13 @@
 #!/usr/bin/bash
 
-#SBATCH -J phase12-car-v3
+#SBATCH -J phase13-car
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u4
 #SBATCH -t 1-0
-#SBATCH -o logs/%A-phase12-car-v3.out
+#SBATCH -o logs/%A-phase13-car.out
 
 echo "======== Job Started ========"
 echo "Job ID: $SLURM_JOB_ID"
@@ -22,17 +22,17 @@ LOCAL_ROOT=/local_datasets/$USER/202609
 
 mkdir -p "${LOCAL_ROOT}/output"
 mkdir -p "${REPO_ROOT}/logs"
-mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase12_car"
+mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase13_car"
 
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# Phase 12 v2: Job 143426 타임아웃 후 best_mae.pt (Ep23, MAE=29.88)부터 재시작
-# optimizer/scheduler/epoch 상태 완전 복원
-CKPT_DIR=/data/cyclamen/repos/202609/outputs/checkpoints/phase12_car
-RESUME_CKPT="${CKPT_DIR}/best_mae.pt"
+# Phase 13: Phase 10-3 best_feat_top3.pt (feat_acc=66.2%, MAE=23.70)에서 warm-start
+# Phase 11/12 포화 우회 — LR Scheduler + Soft MAE 즉시 활성화 목적
+CKPT_DIR_10=/data/cyclamen/repos/202609/outputs/checkpoints/phase10_car
+RESUME_CKPT="${CKPT_DIR_10}/best_feat_top3.pt"
 
-echo "resume 모드: ${RESUME_CKPT}"
+echo "warm-start 체크포인트: ${RESUME_CKPT}"
 
 python -u src/phase12_train.py --split Training --resume "${RESUME_CKPT}"
 
@@ -41,11 +41,11 @@ echo "======== Job Result ========"
 echo "Exit Code: ${EXIT_CODE}"
 
 if [ "${EXIT_CODE}" -eq 0 ]; then
-    echo "Phase 12 최종 평가 결과:"
-    cat "${REPO_ROOT}/outputs/phase12_car_eval.json"
+    echo "Phase 13 최종 평가 결과:"
+    cat "${REPO_ROOT}/outputs/phase13_car_eval.json"
 else
     echo "Job failed with exit code: ${EXIT_CODE}"
 fi
 
-echo "======== Phase 12 Car v2 (cold-start) Job Finished ========"
+echo "======== Phase 13 Car Job Finished ========"
 echo "Time: $(date)"

@@ -72,13 +72,14 @@ CONFIG = {
     "hierarchy_path": "configs/hierarchy.json",
     # 출력
     "output_dir": "/local_datasets/cyclamen/202609/output",
-    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase12_car",
-    "eval_json": "/data/cyclamen/repos/202609/outputs/phase12_car_eval.json",
-    "history_json": "/data/cyclamen/repos/202609/outputs/phase12_car_history.json",
+    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase13_car",
+    "eval_json": "/data/cyclamen/repos/202609/outputs/phase13_car_eval.json",
+    "history_json": "/data/cyclamen/repos/202609/outputs/phase13_car_history.json",
     # 사고 객체 필터 (0=차대차)
     "object_id": 0,
-    # warm-start 없음 (cold-start): Job 143016에서 Phase 11 포화 확인 후 제거
-    "resume_ckpt": None,
+    # Phase 10-3 best_feat_top3.pt에서 warm-start (feat_acc=66.2%, MAE=23.70)
+    # Phase 11/12 포화 우회 — Soft MAE 즉시 활성화 가능한 출발점
+    "resume_ckpt": None,  # 스크립트에서 --resume 인자로 전달
     # 모델 하이퍼파라미터 (Phase 11과 동일)
     "t_slow": 8,
     "t_fast": 32,
