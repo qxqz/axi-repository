@@ -29,8 +29,8 @@ git pull
 
 # Phase 13: Phase 10-3 best_feat_top3.pt (feat_acc=66.2%, MAE=23.70)에서 warm-start
 # Phase 11/12 포화 우회 — LR Scheduler + Soft MAE 즉시 활성화 목적
-CKPT_DIR_10=/data/cyclamen/repos/202609/outputs/checkpoints/phase10_car
-RESUME_CKPT="${CKPT_DIR_10}/best_feat_top3.pt"
+CKPT_DIR_10=/data/cyclamen/repos/202609/outputs/checkpoints/phase10_3_car
+RESUME_CKPT="${CKPT_DIR_10}/phase10_3_best.pt"
 
 echo "warm-start 체크포인트: ${RESUME_CKPT}"
 
