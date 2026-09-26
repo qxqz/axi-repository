@@ -27,10 +27,9 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase13_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# Phase 13: Phase 10-3 best_feat_top3.pt (feat_acc=66.2%, MAE=23.70)에서 warm-start
-# Phase 11/12 포화 우회 — LR Scheduler + Soft MAE 즉시 활성화 목적
-CKPT_DIR_10=/data/cyclamen/repos/202609/outputs/checkpoints/phase10_3_car
-RESUME_CKPT="${CKPT_DIR_10}/phase10_3_best.pt"
+# Phase 13 resume: best_mae.pt (Ep38, MAE=20.96, head_lr=1.5e-4)에서 이어서 학습
+# optimizer/scheduler/epoch 완전 복원 → Ep39부터 재시작
+RESUME_CKPT="/data/cyclamen/repos/202609/outputs/checkpoints/phase13_car/best_mae.pt"
 
 echo "warm-start 체크포인트: ${RESUME_CKPT}"
 
