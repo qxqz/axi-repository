@@ -72,9 +72,9 @@ CONFIG = {
     "hierarchy_path": "configs/hierarchy.json",
     # 출력
     "output_dir": "/local_datasets/cyclamen/202609/output",
-    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase13_car",
-    "eval_json": "/data/cyclamen/repos/202609/outputs/phase13_car_eval.json",
-    "history_json": "/data/cyclamen/repos/202609/outputs/phase13_car_history.json",
+    "checkpoint_dir": "/data/cyclamen/repos/202609/outputs/checkpoints/phase14_car",
+    "eval_json": "/data/cyclamen/repos/202609/outputs/phase14_car_eval.json",
+    "history_json": "/data/cyclamen/repos/202609/outputs/phase14_car_history.json",
     # 사고 객체 필터 (0=차대차)
     "object_id": 0,
     # Phase 10-3 best_feat_top3.pt에서 warm-start (feat_acc=66.2%, MAE=23.70)
@@ -100,8 +100,8 @@ CONFIG = {
     "val_ratio": 0.2,
     "num_workers": 2,
     "patience": 15,                 # 10 → 15
-    # GT conditioning 스케줄 (Phase 11과 동일)
-    "gt_hard_prob": 0.8,
+    # GT conditioning 스케줄 (Phase 14: gt_hard p=1.0, 항상 GT feature 사용)
+    "gt_hard_prob": 1.0,
     # FocalLoss
     "focal_gamma": 2.0,
     "focal_alpha_cap": 100,
