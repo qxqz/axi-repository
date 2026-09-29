@@ -27,9 +27,9 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase14_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
-# Phase 14 warm-start: Phase 10-3 best.pt (Phase 13과 동일한 출발점, feat_acc=66.2%, MAE=23.70)
-# gt_hard_prob=1.0 — Phase 13(p=0.8)과 비교하기 위해 출발점 통일
-RESUME_CKPT="/data/cyclamen/repos/202609/outputs/checkpoints/phase10_3_car/phase10_3_best.pt"
+# Phase 14 resume: Job 144073 타임아웃 후 best_mae.pt에서 재시작
+# Ep37 best (MAE=19.82, feat_acc=0.7074) 이후 optimizer/scheduler 완전 복원
+RESUME_CKPT="/data/cyclamen/repos/202609/outputs/checkpoints/phase14_car/best_mae.pt"
 
 echo "warm-start 체크포인트: ${RESUME_CKPT}"
 
