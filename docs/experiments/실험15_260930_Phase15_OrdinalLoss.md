@@ -85,8 +85,8 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
-| **TBD** | 실험 A (phase15a) | 2026-09-30 | 진행 예정 | FocalLoss + OrdinalLoss |
-| **TBD** | 실험 B (phase15b) | 2026-09-30 | 진행 예정 | FocalLoss + OrdinalLoss + Reg Head |
+| **144670** | 실험 A (phase15a) | 2026-09-30 | **진행 중** | FocalLoss + OrdinalLoss, 로그: `logs/144670-phase15a-car.out` |
+| **TBD** | 실험 B (phase15b) | — | 실험 A 결과 후 제출 예정 | FocalLoss + OrdinalLoss + Reg Head |
 
 ### 3.3 Epoch별 진행 로그
 
@@ -117,6 +117,6 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 ---
 
-**상태**: 구현 완료 → Job 제출 대기
+**상태**: 실험 A Job 144670 진행 중
 **담당자**: Claude Code AI
 **마지막 업데이트**: 2026-09-30
