@@ -137,6 +137,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         feature_embed_dim: int = 64,
         dropout: float = 0.3,
         leaf_to_negligence: Optional[Dict] = None,
+        use_regression_head: bool = False,
     ) -> None:
         super().__init__()
 
@@ -200,6 +201,22 @@ class SlowFastHierarchicalClassifier(nn.Module):
             "feature_b_mask",
             self._build_mask(num_features, num_b_progress, feature_to_b),
         )
+
+        # ── Regression Head (Phase 15 실험 B용, 선택적) ──────────────────
+        # neg_a (과실비율 0~100)를 직접 회귀 예측
+        # 입력: visual(2304) + feature_embed(64) = 2368-dim
+        head_bc_in = visual_dim + feature_embed_dim
+        if use_regression_head:
+            self.head_reg: Optional[nn.Sequential] = nn.Sequential(
+                nn.Dropout(dropout),
+                nn.Linear(head_bc_in, 256),
+                nn.ReLU(inplace=True),
+                nn.Dropout(dropout),
+                nn.Linear(256, 1),
+            )
+        else:
+            self.head_reg = None
+        self.use_regression_head = use_regression_head
 
         # ── neg_a_table: soft MAE loss용 ──────────────────────────────
         # (num_features, num_a_progress) — 셀 값: 해당 (feature, a_progress) 조합의
@@ -366,7 +383,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         fb_mask = self.feature_b_mask[conditioning_ids]         # (B, num_b_progress)
         logits_b_progress = logits_c_head.masked_fill(~fb_mask, -1e9)
 
-        return {
+        out = {
             "logits_feature": logits_feature,                   # 마스킹 적용 (추론용)
             "logits_a": logits_a_progress,                      # 마스킹 적용 (추론용)
             "logits_b": logits_b_progress,                      # 마스킹 적용 (추론용)
@@ -377,6 +394,13 @@ class SlowFastHierarchicalClassifier(nn.Module):
             "a_probs": F.softmax(logits_b_head, dim=1),         # soft MAE loss용
             "conditioning_ids": conditioning_ids,               # 실제 conditioning feature_id
         }
+
+        # Regression head (실험 B: use_regression_head=True일 때만)
+        if self.head_reg is not None:
+            reg_in = torch.cat([visual, f_emb], dim=1)         # (B, 2368)
+            out["neg_a_pred"] = self.head_reg(reg_in).squeeze(1)  # (B,)
+
+        return out
 
     def freeze_backbone(self) -> None:
         """백본 파라미터를 동결한다 (학습 1단계)."""
