@@ -31,13 +31,13 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 ### 2.1 Phase 14 → Phase 15 변경점
 
-| 항목 | Phase 14 | Phase 15-A | Phase 15-B |
-|------|----------|------------|------------|
-| FocalLoss | ✅ | ✅ | ✅ |
-| OrdinalLoss | ❌ | **✅ (sigma=1.5, w=0.3)** | **✅ (sigma=1.5, w=0.3)** |
-| Regression Head | ❌ | ❌ | **✅ (w=0.5)** |
-| warm-start | Phase10-3 best | **Phase14 best_mae.pt** | **Phase14 best_mae.pt** |
-| checkpoint_dir | phase14_car | **phase15a_car** | **phase15b_car** |
+| 항목 | Phase 14 | Phase 15-A (warm) | Phase 15-B (warm) | Phase 15-C (cold) | Phase 15-D (cold) |
+|------|----------|-------------------|-------------------|-------------------|-------------------|
+| FocalLoss | ✅ | ✅ | ✅ | ✅ | ✅ |
+| OrdinalLoss | ❌ | ✅ (sigma=1.5, w=0.3) | ✅ (sigma=1.5, w=0.3) | **✅ (sigma=1.5, w=0.3)** | **✅ (sigma=1.5, w=0.3)** |
+| Regression Head | ❌ | ❌ | ✅ (w=0.5) | ❌ | **✅ (w=0.5)** |
+| warm-start | Phase10-3 best | Phase14 best_mae.pt | Phase14 best_mae.pt | **없음 (cold start)** | **없음 (cold start)** |
+| checkpoint_dir | phase14_car | phase15a_car | phase15b_car | **phase15c_car** | **phase15d_car** |
 
 ### 2.2 신규 구현 파일
 
@@ -45,8 +45,10 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 |------|------|
 | `src/models/ordinal_loss.py` | MaskedOrdinalLoss — feature별 유효 클래스 subvector에 Gaussian soft-target |
 | `src/phase15_train.py` | Phase 15 학습 스크립트 |
-| `scripts/phase15a_train_slurm.sh` | 실험 A Slurm 제출 스크립트 |
-| `scripts/phase15b_train_slurm.sh` | 실험 B Slurm 제출 스크립트 |
+| `scripts/phase15a_train_slurm.sh` | 실험 A Slurm 제출 스크립트 (warm-start) |
+| `scripts/phase15b_train_slurm.sh` | 실험 B Slurm 제출 스크립트 (warm-start) |
+| `scripts/phase15c_train_slurm.sh` | 실험 C Slurm 제출 스크립트 **(cold start)** |
+| `scripts/phase15d_train_slurm.sh` | 실험 D Slurm 제출 스크립트 **(cold start + Regression Head)** |
 
 ### 2.3 수정 파일
 
@@ -85,12 +87,27 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
-| **144670** | 실험 A (phase15a) | 2026-09-30 | **진행 중** | FocalLoss + OrdinalLoss, 로그: `logs/144670-phase15a-car.out` |
-| **TBD** | 실험 B (phase15b) | — | 실험 A 결과 후 제출 예정 | FocalLoss + OrdinalLoss + Reg Head |
+| **144670** | 실험 A (phase15a) — warm | 2026-09-30 | **완료 (실패)** | FocalLoss + OrdinalLoss, 로그: `logs/144670-phase15a-car.out` |
+| **TBD** | 실험 C (phase15c) — cold | 2026-10-01 | 제출 예정 | FocalLoss + OrdinalLoss, cold start |
+| **TBD** | 실험 D (phase15d) — cold | 2026-10-01 | 제출 예정 | FocalLoss + OrdinalLoss + Reg Head, cold start |
 
-### 3.3 Epoch별 진행 로그
+### 3.3 실험 A (Job 144670) 결과 — warm-start 붕괴 확인
 
-*(Job 제출 후 채울 것)*
+**결론: warm-start 실패.** Phase 14 best (Ep37, MAE=19.82)보다 모든 지표 악화.
+
+| Epoch | MAE | a_acc | feat_acc | a_rank_mae |
+|-------|-----|-------|----------|------------|
+| 38 | 25.09 | 0.3801 | 0.6514 | 1.061 |
+| 41 | 25.60 | 0.4435 | 0.6946 | 0.826 |
+| 47 | 22.69 | 0.5005 | 0.6802 | 0.719 |
+| **52 (best)** | **21.81** | **0.5101** | **0.6839** | **0.720** |
+| 56 | 22.65 | 0.5027 | 0.6743 | 0.713 |
+| 60 | 22.88 | 0.4904 | 0.6690 | 0.778 |
+
+**원인 분석**:
+- OrdinalLoss(w=0.3) gradient가 FocalLoss에 최적화된 Phase 14 가중치와 방향 충돌 → Ep38~41에서 즉시 붕괴 (MAE=25, a_acc=0.38)
+- 회복은 되었으나 Phase 14 best (MAE=19.82, a_acc=0.5485) 미달
+- a_rank_mae는 꾸준히 감소 (1.061→0.713): ordinal 학습 자체는 진행됨 — cold start에서 더 충분히 수렴 가능 예상
 
 ---
 
@@ -117,6 +134,6 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 ---
 
-**상태**: 실험 A Job 144670 진행 중
+**상태**: 실험 A 완료 (실패) → 실험 C/D cold start 제출 예정
 **담당자**: Claude Code AI
-**마지막 업데이트**: 2026-09-30
+**마지막 업데이트**: 2026-10-01
