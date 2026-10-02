@@ -138,6 +138,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         dropout: float = 0.3,
         leaf_to_negligence: Optional[Dict] = None,
         use_regression_head: bool = False,
+        spatial_feat_dim: int = 0,
     ) -> None:
         super().__init__()
 
@@ -152,12 +153,25 @@ class SlowFastHierarchicalClassifier(nn.Module):
         # Slow: 2048, Fast: 256 → concat → 2304
         visual_dim = _FUSED_DIM  # 2304
 
+        # ── Spatial Feature Projection (Phase 16) ─────────────────────
+        self.spatial_feat_dim = spatial_feat_dim
+        if spatial_feat_dim > 0:
+            self.spatial_proj = nn.Sequential(
+                nn.Linear(spatial_feat_dim, 64),
+                nn.ReLU(inplace=True),
+                nn.Linear(64, 32),
+            )
+            spatial_proj_dim = 32
+        else:
+            self.spatial_proj = None
+            spatial_proj_dim = 0
+
         # ── 임베딩 ────────────────────────────────────────────────────
         self.group_embed = nn.Embedding(num_groups, group_embed_dim)
         self.feature_embed = nn.Embedding(num_features, feature_embed_dim)
 
         # ── Head A: feature_id 분류 ────────────────────────────────────
-        head_a_in = visual_dim + group_embed_dim
+        head_a_in = visual_dim + group_embed_dim + spatial_proj_dim
         self.head_a = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_a_in, 512),
@@ -167,7 +181,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         )
 
         # ── Head B: a_progress 분류 ────────────────────────────────────
-        head_bc_in = visual_dim + feature_embed_dim
+        head_bc_in = visual_dim + feature_embed_dim + spatial_proj_dim
         self.head_b = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_bc_in, 512),
@@ -204,8 +218,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
 
         # ── Regression Head (Phase 15 실험 B용, 선택적) ──────────────────
         # neg_a (과실비율 0~100)를 직접 회귀 예측
-        # 입력: visual(2304) + feature_embed(64) = 2368-dim
-        head_bc_in = visual_dim + feature_embed_dim
+        # 입력: head_bc_in (visual + feature_embed + spatial_proj)
         if use_regression_head:
             self.head_reg: Optional[nn.Sequential] = nn.Sequential(
                 nn.Dropout(dropout),
@@ -294,6 +307,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         group_ids: torch.Tensor,
         feature_ids: Optional[torch.Tensor] = None,
         conditioning_mode: str = "soft",
+        spatial_feat: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """순전파.
 
@@ -327,10 +341,19 @@ class SlowFastHierarchicalClassifier(nn.Module):
         # 시각 특징 인코딩
         visual = self.encode_visual(slow_frames, fast_frames)   # (B, 2304)
 
+        # Spatial feature projection (Phase 16)
+        if self.spatial_proj is not None and spatial_feat is not None:
+            s_proj = self.spatial_proj(spatial_feat)             # (B, 32)
+        else:
+            s_proj = None
+
         # ── Head A: feature_id 분류 ────────────────────────────────────
         g_emb = self.group_embed(group_ids)                     # (B, 32)
+        head_a_in = [visual, g_emb]
+        if s_proj is not None:
+            head_a_in.append(s_proj)
         logits_a_head = self.head_a(
-            torch.cat([visual, g_emb], dim=1)
+            torch.cat(head_a_in, dim=1)
         )                                                        # (B, num_features)
 
         # group별 유효 feature 마스킹
@@ -366,18 +389,19 @@ class SlowFastHierarchicalClassifier(nn.Module):
             conditioning_ids = logits_feature.argmax(dim=1)
 
         # ── Head B: a_progress 분류 ───────────────────────────────────
-        logits_b_head = self.head_b(
-            torch.cat([visual, f_emb], dim=1)
-        )                                                        # (B, num_a_progress)
+        head_bc_in = [visual, f_emb]
+        if s_proj is not None:
+            head_bc_in.append(s_proj)
+        bc_cat = torch.cat(head_bc_in, dim=1)
+
+        logits_b_head = self.head_b(bc_cat)                      # (B, num_a_progress)
 
         # 추론용 마스킹: conditioning feature의 유효 a_progress만 허용
         fa_mask = self.feature_a_mask[conditioning_ids]         # (B, num_a_progress)
         logits_a_progress = logits_b_head.masked_fill(~fa_mask, -1e9)
 
         # ── Head C: b_progress 분류 ───────────────────────────────────
-        logits_c_head = self.head_c(
-            torch.cat([visual, f_emb], dim=1)
-        )                                                        # (B, num_b_progress)
+        logits_c_head = self.head_c(bc_cat)                      # (B, num_b_progress)
 
         # 추론용 마스킹: conditioning feature의 유효 b_progress만 허용
         fb_mask = self.feature_b_mask[conditioning_ids]         # (B, num_b_progress)
@@ -397,8 +421,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
 
         # Regression head (실험 B: use_regression_head=True일 때만)
         if self.head_reg is not None:
-            reg_in = torch.cat([visual, f_emb], dim=1)         # (B, 2368)
-            out["neg_a_pred"] = self.head_reg(reg_in).squeeze(1)  # (B,)
+            out["neg_a_pred"] = self.head_reg(bc_cat).squeeze(1)  # (B,)
 
         return out
 

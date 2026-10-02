@@ -88,7 +88,7 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
 | **144670** | 실험 A (phase15a) — warm | 2026-09-30 | **완료 (실패)** | FocalLoss + OrdinalLoss, 로그: `logs/144670-phase15a-car.out` |
-| **TBD** | 실험 C (phase15c) — cold | 2026-10-01 | 제출 예정 | FocalLoss + OrdinalLoss, cold start |
+| **145091** | 실험 C (phase15c) — cold | 2026-10-01 | **진행 중** | FocalLoss + OrdinalLoss, cold start, 로그: `logs/145091-phase15c-car.out` |
 | **TBD** | 실험 D (phase15d) — cold | 2026-10-01 | 제출 예정 | FocalLoss + OrdinalLoss + Reg Head, cold start |
 
 ### 3.3 실험 A (Job 144670) 결과 — warm-start 붕괴 확인
@@ -134,6 +134,6 @@ Phase 13~14를 거쳐 a/b_acc가 0.55 ceiling에 반복적으로 막힘:
 
 ---
 
-**상태**: 실험 A 완료 (실패) → 실험 C/D cold start 제출 예정
+**상태**: 실험 A 완료 (실패) → 실험 C (Job 145091) 진행 중
 **담당자**: Claude Code AI
 **마지막 업데이트**: 2026-10-01
