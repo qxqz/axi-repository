@@ -855,11 +855,40 @@ def main() -> None:
     if resume_path and Path(resume_path).exists():
         logger.info(f"  resume: {resume_path}")
         ckpt = torch.load(resume_path, map_location=device, weights_only=True)
-        missing, unexpected = model.load_state_dict(ckpt["model_state"], strict=False)
+        ckpt_state = ckpt["model_state"]
+
+        # spatial_proj 추가로 head_a/b/c 첫 Linear 입력 차원 변경 → 부분 복사
+        model_state = model.state_dict()
+        shape_mismatch_keys = []
+        for k in list(ckpt_state.keys()):
+            if k in model_state and ckpt_state[k].shape != model_state[k].shape:
+                shape_mismatch_keys.append(k)
+                del ckpt_state[k]
+        if shape_mismatch_keys:
+            logger.info(f"  shape mismatch 키 제외: {shape_mismatch_keys}")
+
+        missing, unexpected = model.load_state_dict(ckpt_state, strict=False)
         if missing:
             logger.warning(f"  missing keys: {missing[:5]}")
         if unexpected:
             logger.warning(f"  unexpected keys: {unexpected[:5]}")
+
+        # mismatch 레이어에 기존 가중치 부분 복사 ([:, :old_dim])
+        ckpt_state_orig = ckpt["model_state"]
+        with torch.no_grad():
+            for k in shape_mismatch_keys:
+                old_w = ckpt_state_orig[k]
+                new_w = model_state[k]
+                if old_w.dim() == 2 and new_w.dim() == 2:
+                    # (out_dim, old_in_dim) → (out_dim, new_in_dim)의 [:, :old_in_dim] 복사
+                    old_in = old_w.shape[1]
+                    param = dict(model.named_parameters())[k]
+                    param[:, :old_in].copy_(old_w)
+                    logger.info(
+                        f"  ✓ {k}: 부분 복사 완료 "
+                        f"({old_w.shape} → {param.shape}, [:, :{old_in}])"
+                    )
+
         _resume_ckpt_data = ckpt
         logger.info(f"  ✓ 가중치 로드 완료 (saved epoch={ckpt.get('epoch', '?')})")
     else:
