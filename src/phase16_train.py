@@ -859,13 +859,12 @@ def main() -> None:
 
         # spatial_proj 추가로 head_a/b/c 첫 Linear 입력 차원 변경 → 부분 복사
         model_state = model.state_dict()
-        shape_mismatch_keys = []
+        shape_mismatch = {}  # k → old tensor
         for k in list(ckpt_state.keys()):
             if k in model_state and ckpt_state[k].shape != model_state[k].shape:
-                shape_mismatch_keys.append(k)
-                del ckpt_state[k]
-        if shape_mismatch_keys:
-            logger.info(f"  shape mismatch 키 제외: {shape_mismatch_keys}")
+                shape_mismatch[k] = ckpt_state.pop(k)
+        if shape_mismatch:
+            logger.info(f"  shape mismatch 키 제외: {list(shape_mismatch.keys())}")
 
         missing, unexpected = model.load_state_dict(ckpt_state, strict=False)
         if missing:
@@ -874,10 +873,8 @@ def main() -> None:
             logger.warning(f"  unexpected keys: {unexpected[:5]}")
 
         # mismatch 레이어에 기존 가중치 부분 복사 ([:, :old_dim])
-        ckpt_state_orig = ckpt["model_state"]
         with torch.no_grad():
-            for k in shape_mismatch_keys:
-                old_w = ckpt_state_orig[k]
+            for k, old_w in shape_mismatch.items():
                 new_w = model_state[k]
                 if old_w.dim() == 2 and new_w.dim() == 2:
                     # (out_dim, old_in_dim) → (out_dim, new_in_dim)의 [:, :old_in_dim] 복사
