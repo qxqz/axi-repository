@@ -676,6 +676,8 @@ def main() -> None:
                         choices=["Training", "Validation"])
     parser.add_argument("--resume", type=str, default=None,
                         help="warm-start 체크포인트 경로 (Phase 14 best_mae.pt 권장)")
+    parser.add_argument("--resume_training", action="store_true",
+                        help="동일 Phase 이어서 학습 (optimizer/scheduler/epoch 복원)")
     parser.add_argument("--exp_name", type=str, default="phase17",
                         help="실험명 (checkpoint_dir 경로 결정)")
     args = parser.parse_args()
@@ -950,13 +952,29 @@ def main() -> None:
     ckpt_dir = Path(cfg["checkpoint_dir"])
 
     # resume: optimizer/scheduler/epoch 복원
-    # Phase 17은 이종 전환이므로 optimizer/scheduler는 새로 시작
     if _resume_ckpt_data is not None:
         saved_epoch = _resume_ckpt_data.get("epoch", 0)
-        logger.info(
-            f"  Phase 14 체크포인트(Ep{saved_epoch}) → Phase 17 Ep1부터 새 학습 시작 "
-            f"(optimizer/scheduler cold start)"
-        )
+        if args.resume_training:
+            # 동일 Phase 이어서 학습: optimizer/scheduler/epoch 완전 복원
+            start_epoch = saved_epoch + 1
+            if "optimizer_state" in _resume_ckpt_data:
+                optimizer.load_state_dict(_resume_ckpt_data["optimizer_state"])
+            if "scheduler_state" in _resume_ckpt_data:
+                scheduler.load_state_dict(_resume_ckpt_data["scheduler_state"])
+            if "best_mae" in _resume_ckpt_data.get("val_metrics", {}):
+                best_mae = _resume_ckpt_data["val_metrics"]["best_mae"]
+            elif "mae" in _resume_ckpt_data.get("val_metrics", {}):
+                best_mae = _resume_ckpt_data["val_metrics"]["mae"]
+            logger.info(
+                f"  ✓ Resume training: Ep{saved_epoch} → Ep{start_epoch}부터 이어서 학습 "
+                f"(optimizer/scheduler 복원, best_mae={best_mae:.2f})"
+            )
+        else:
+            # 이종 전환: optimizer/scheduler 새로 시작
+            logger.info(
+                f"  Phase 14 체크포인트(Ep{saved_epoch}) → Phase 17 Ep1부터 새 학습 시작 "
+                f"(optimizer/scheduler cold start)"
+            )
 
     def _save_ckpt(filename: str, tag: str, epoch: int, metric_val: float) -> None:
         path = ckpt_dir / filename
@@ -965,7 +983,7 @@ def main() -> None:
             "model_state": model.state_dict(),
             "optimizer_state": optimizer.state_dict(),
             "scheduler_state": scheduler.state_dict(),
-            "val_metrics": val_metrics,
+            "val_metrics": {**val_metrics, "best_mae": best_mae},
             "config": cfg,
         }, str(path))
         logger.info(f"  ✓ [{tag}] best 저장 → {filename} ({metric_val:.4f})")
