@@ -31,7 +31,7 @@ git pull
 # Phase 18: Fact-Based Pipeline 평가
 python -u src/phase18_eval.py \
     --split Validation \
-    --dataset_root "${DATASET_ROOT}" \
+    --data_root "${DATASET_ROOT}" \
     --mapping_path configs/mapping.json \
     --hierarchy_path configs/hierarchy.json \
     --rules_path configs/rules.json \

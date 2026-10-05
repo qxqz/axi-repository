@@ -40,7 +40,7 @@ def parse_args() -> argparse.Namespace:
         help="데이터셋 split (Training/Validation)",
     )
     parser.add_argument(
-        "--dataset_root", type=str,
+        "--data_root", type=str,
         default=(
             "/data/cyclamen/repos/blackbox-analysis/data/"
             "095.교통사고_영상_데이터/01.데이터"
@@ -70,7 +70,7 @@ def main() -> None:
     # 데이터 로드 (차대차=object_id 0, 1인칭만)
     logger.info(f"데이터 로드 중: {args.split}")
     samples = load_dataset(
-        dataset_root=args.dataset_root,
+        data_root=args.data_root,
         split=args.split,
     )
 
