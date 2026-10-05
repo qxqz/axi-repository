@@ -32,15 +32,21 @@ class FactExtractor:
 
     def __init__(
         self,
-        yolo_model_path: str = "yolov8n.pt",
+        hierarchy_path: str = "configs/hierarchy.json",
+        mapping_path: str = "configs/mapping.json",
+        yolo_model_name: str = "yolov8n.pt",
         use_priority: bool = True,
     ) -> None:
-        self.feature_scorer = FeatureScorer(model_path=yolo_model_path)
+        self.feature_scorer = FeatureScorer(
+            hierarchy_path=hierarchy_path,
+            mapping_path=mapping_path,
+            yolo_model_name=yolo_model_name,
+        )
         self.use_priority = use_priority
         self._priority_detector: Optional[PriorityDetector] = None
         if use_priority:
             self._priority_detector = PriorityDetector(
-                model_path=yolo_model_path
+                model_name=yolo_model_name,
             )
 
     def extract(

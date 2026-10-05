@@ -74,11 +74,11 @@ def main() -> None:
         split=args.split,
     )
 
-    # 차대차 + 1인칭 필터링
+    # 차대차 + 1인칭 필터링 (값이 int 또는 str일 수 있음)
     car_samples = [
         s for s in samples
-        if s.video_label.get("accident_object") == 0
-        and s.video_label.get("video_point_of_view") == 1
+        if int(s.video_label.get("accident_object", -1)) == 0
+        and int(s.video_label.get("video_point_of_view", -1)) == 1
         and s.video_label.get("filming_way") == "bb"
     ]
     logger.info(f"차대차 1인칭 블랙박스: {len(car_samples)}건")
@@ -88,7 +88,11 @@ def main() -> None:
         logger.info(f"max_samples={args.max_samples}건으로 제한")
 
     # 모듈 초기화
-    extractor = FactExtractor(yolo_model_path=args.yolo_model)
+    extractor = FactExtractor(
+        hierarchy_path=args.hierarchy_path,
+        mapping_path=args.mapping_path,
+        yolo_model_name=args.yolo_model,
+    )
     engine = RuleEngine(
         hierarchy_path=args.hierarchy_path,
         mapping_path=args.mapping_path,
