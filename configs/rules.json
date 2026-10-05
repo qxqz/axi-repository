@@ -1,0 +1,346 @@
+{
+  "_comment": "Phase 18: fact → keyword 매핑 규칙 테이블. RuleEngine이 leaf 스코어링에 사용.",
+
+  "intersection_place_ids": [1, 2, 3, 6],
+
+  "signal_inference": {
+    "green": "red",
+    "red": "unknown",
+    "yellow": "unknown",
+    "none": "unknown"
+  },
+
+  "fact_rules": [
+    {
+      "fact": "is_rear_end",
+      "value": true,
+      "slot": "ego",
+      "keywords": ["후행추돌", "추돌"],
+      "weight": 2.0,
+      "description": "자차가 후행 추돌"
+    },
+    {
+      "fact": "is_rear_end",
+      "value": true,
+      "slot": "opponent",
+      "keywords": ["선행직진", "주정차", "선행"],
+      "weight": 1.0,
+      "description": "추돌 시 상대차는 선행/주정차"
+    },
+    {
+      "fact": "is_rear_end",
+      "value": false,
+      "slot": "ego",
+      "keywords": ["주정차"],
+      "weight": 0.5,
+      "anti_keywords": ["후행추돌", "추돌"],
+      "description": "추돌 아닐 때 자차가 주정차면 소폭 가산"
+    },
+
+    {
+      "fact": "signal_color",
+      "value": "red",
+      "slot": "ego",
+      "keywords": ["적색신호"],
+      "weight": 2.0,
+      "description": "자차 적색신호"
+    },
+    {
+      "fact": "signal_color",
+      "value": "green",
+      "slot": "ego",
+      "keywords": ["녹색신호", "녹색"],
+      "weight": 2.0,
+      "description": "자차 녹색신호"
+    },
+    {
+      "fact": "signal_color",
+      "value": "green",
+      "slot": "opponent",
+      "keywords": ["적색신호"],
+      "weight": 1.5,
+      "requires_intersection": true,
+      "description": "자차 녹색 + 교차로 → 상대 적색 역추론"
+    },
+    {
+      "fact": "signal_color",
+      "value": "yellow",
+      "slot": "ego",
+      "keywords": ["황색신호"],
+      "weight": 1.5,
+      "description": "자차 황색신호"
+    },
+
+    {
+      "fact": "ego_motion",
+      "value": "straight",
+      "slot": "ego",
+      "keywords": ["직진"],
+      "weight": 1.0,
+      "description": "자차 직진"
+    },
+    {
+      "fact": "ego_motion",
+      "value": "lane_change",
+      "slot": "ego",
+      "keywords": ["진로변경", "차로변경"],
+      "weight": 1.5,
+      "description": "자차 차로/진로 변경"
+    },
+    {
+      "fact": "ego_motion",
+      "value": "left_turn",
+      "slot": "ego",
+      "keywords": ["좌회전"],
+      "weight": 1.5,
+      "description": "자차 좌회전"
+    },
+    {
+      "fact": "ego_motion",
+      "value": "right_turn",
+      "slot": "ego",
+      "keywords": ["우회전"],
+      "weight": 1.5,
+      "description": "자차 우회전"
+    },
+    {
+      "fact": "ego_motion",
+      "value": "u_turn",
+      "slot": "ego",
+      "keywords": ["유턴"],
+      "weight": 1.5,
+      "description": "자차 유턴"
+    },
+    {
+      "fact": "ego_motion",
+      "value": "turning",
+      "slot": "ego",
+      "keywords": ["좌회전", "우회전", "유턴"],
+      "weight": 1.0,
+      "description": "자차 회전 (방향 미구분 fallback)"
+    },
+
+    {
+      "fact": "is_centerline_cross",
+      "value": true,
+      "slot": "opponent",
+      "keywords": ["중앙선침범", "역주행", "중앙선을침범"],
+      "weight": 2.0,
+      "description": "상대차 중앙선 침범"
+    },
+
+    {
+      "fact": "priority",
+      "value": "A",
+      "slot": "ego",
+      "keywords": ["선진입", "선행"],
+      "weight": 1.0,
+      "requires_intersection": true,
+      "description": "자차(A) 선진입"
+    },
+    {
+      "fact": "priority",
+      "value": "A",
+      "slot": "opponent",
+      "keywords": ["후진입", "후행"],
+      "weight": 0.8,
+      "requires_intersection": true,
+      "description": "자차 선진입 시 상대 후진입"
+    },
+    {
+      "fact": "priority",
+      "value": "B",
+      "slot": "ego",
+      "keywords": ["후진입", "후행"],
+      "weight": 1.0,
+      "requires_intersection": true,
+      "description": "자차(A) 후진입"
+    },
+    {
+      "fact": "priority",
+      "value": "B",
+      "slot": "opponent",
+      "keywords": ["선진입", "선행"],
+      "weight": 0.8,
+      "requires_intersection": true,
+      "description": "상대 선진입"
+    },
+
+    {
+      "fact": "opponent_direction",
+      "value": "left",
+      "slot": "opponent",
+      "keywords": ["왼쪽에서", "왼쪽도로에서", "좌측도로"],
+      "weight": 1.0,
+      "description": "상대차 왼쪽에서 진입"
+    },
+    {
+      "fact": "opponent_direction",
+      "value": "right",
+      "slot": "opponent",
+      "keywords": ["오른쪽에서", "오른쪽도로에서", "우측도로"],
+      "weight": 1.0,
+      "description": "상대차 오른쪽에서 진입"
+    },
+    {
+      "fact": "opponent_direction",
+      "value": "front",
+      "slot": "opponent",
+      "keywords": ["마주보며", "맞은편"],
+      "weight": 1.0,
+      "description": "상대차 마주보기 진입"
+    },
+    {
+      "fact": "opponent_direction",
+      "value": "front",
+      "slot": "ego",
+      "keywords": ["마주보며"],
+      "weight": 1.0,
+      "description": "자차도 마주보며"
+    },
+
+    {
+      "fact": "opponent_motion",
+      "value": "straight",
+      "slot": "opponent",
+      "keywords": ["직진"],
+      "weight": 0.8,
+      "description": "상대차 직진"
+    },
+    {
+      "fact": "opponent_motion",
+      "value": "left_turn",
+      "slot": "opponent",
+      "keywords": ["좌회전"],
+      "weight": 1.2,
+      "description": "상대차 좌회전"
+    },
+    {
+      "fact": "opponent_motion",
+      "value": "right_turn",
+      "slot": "opponent",
+      "keywords": ["우회전"],
+      "weight": 1.2,
+      "description": "상대차 우회전"
+    },
+    {
+      "fact": "opponent_motion",
+      "value": "lane_change",
+      "slot": "opponent",
+      "keywords": ["진로변경", "차로변경"],
+      "weight": 1.5,
+      "description": "상대차 진로변경"
+    },
+    {
+      "fact": "opponent_motion",
+      "value": "u_turn",
+      "slot": "opponent",
+      "keywords": ["유턴"],
+      "weight": 1.2,
+      "description": "상대차 유턴"
+    },
+    {
+      "fact": "opponent_motion",
+      "value": "overtaking",
+      "slot": "opponent",
+      "keywords": ["추월", "실선추월"],
+      "weight": 1.5,
+      "description": "상대차 추월"
+    },
+
+    {
+      "fact": "collision_point",
+      "value": "front",
+      "slot": "ego",
+      "keywords": ["후행추돌", "추돌", "후행직진"],
+      "weight": 0.5,
+      "description": "전방 충돌 시 추돌 관련 키워드 소폭 가산"
+    },
+    {
+      "fact": "collision_point",
+      "value": "side",
+      "slot": "ego",
+      "keywords": ["측면충돌", "측면"],
+      "weight": 0.5,
+      "description": "측면 충돌"
+    },
+
+    {
+      "fact": "road_type",
+      "value": "major",
+      "slot": "ego",
+      "keywords": ["대로에서"],
+      "weight": 1.0,
+      "description": "자차가 대로"
+    },
+    {
+      "fact": "road_type",
+      "value": "minor",
+      "slot": "ego",
+      "keywords": ["소로에서"],
+      "weight": 1.0,
+      "description": "자차가 소로"
+    },
+    {
+      "fact": "road_type",
+      "value": "major",
+      "slot": "opponent",
+      "keywords": ["소로에서"],
+      "weight": 0.8,
+      "description": "자차 대로 → 상대 소로 가산"
+    },
+    {
+      "fact": "road_type",
+      "value": "minor",
+      "slot": "opponent",
+      "keywords": ["대로에서"],
+      "weight": 0.8,
+      "description": "자차 소로 → 상대 대로 가산"
+    }
+  ],
+
+  "derived_facts": [
+    {
+      "condition": {"signal_color": "green", "is_intersection": true},
+      "derive": {"opponent_signal": "red"},
+      "description": "자차 녹색 + 교차로 → 상대 적색"
+    },
+    {
+      "condition": {"is_rear_end": true, "ego_motion": "straight"},
+      "derive": {"collision_type": "rear_end_by_ego"},
+      "description": "자차 직진 추돌"
+    },
+    {
+      "condition": {"is_centerline_cross": true},
+      "derive": {"collision_type": "centerline_violation_by_opponent"},
+      "description": "상대차 중앙선 침범 사고"
+    }
+  ],
+
+  "hitl_triggers": [
+    {
+      "condition": "signal_color == 'none' AND is_intersection",
+      "question_key": "ego_signal",
+      "description": "교차로 사고인데 신호 감지 실패"
+    },
+    {
+      "condition": "confidence < 0.4",
+      "question_key": "ambiguous_match",
+      "description": "상위 leaf 간 점수 차이 작음"
+    },
+    {
+      "condition": "place_has_road_type AND road_type == 'unknown'",
+      "question_key": "road_priority",
+      "description": "대로/소로 구분 필요한 장소인데 판단 불가"
+    }
+  ],
+
+  "hitl_questions": {
+    "ego_signal": "촬영 차량의 신호등 색상은? (녹색/적색/황색/모름)",
+    "opponent_signal": "상대 차량의 신호등 색상을 알 수 있나요? (적색/녹색/모름)",
+    "is_protected_left": "좌회전 전용 신호가 있었나요? (보호/비보호/모름)",
+    "road_priority": "사고 도로의 폭은? (자차 쪽이 넓음/상대 쪽이 넓음/비슷함/모름)",
+    "stop_sign": "일시정지 표지판이 있었나요? (있음/없음/모름)",
+    "ambiguous_match": "다음 중 어떤 상황에 가장 가깝나요?"
+  }
+}
