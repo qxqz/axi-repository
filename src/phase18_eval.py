@@ -74,13 +74,14 @@ def main() -> None:
         split=args.split,
     )
 
-    # 차대차 + 1인칭 필터링 (값이 int 또는 str일 수 있음)
-    car_samples = [
-        s for s in samples
-        if int(s.video_label.get("accident_object", -1)) == 0
-        and int(s.video_label.get("video_point_of_view", -1)) == 1
-        and s.video_label.get("filming_way") == "bb"
-    ]
+    # 차대차 + 1인칭 필터링 (video_label은 {"video": {...}} 중첩 구조)
+    car_samples = []
+    for s in samples:
+        v = s.video_label.get("video", {})
+        if (int(v.get("accident_object", -1)) == 0
+                and int(v.get("video_point_of_view", -1)) == 1
+                and v.get("filming_way") == "bb"):
+            car_samples.append(s)
     logger.info(f"차대차 1인칭 블랙박스: {len(car_samples)}건")
 
     if args.max_samples > 0:
@@ -123,10 +124,11 @@ def main() -> None:
         gt_neg_a = sample.negligence_rate_a
         gt_neg_b = sample.negligence_rate_b
 
-        object_id = label.get("accident_object", 0)
-        place_id = label.get("accident_place", 0)
-        feature_id = label.get("accident_place_feature", -1)
-        gt_type = label.get("traffic_accident_type", -1)
+        video_info = label.get("video", {})
+        object_id = video_info.get("accident_object", 0)
+        place_id = video_info.get("accident_place", 0)
+        feature_id = video_info.get("accident_place_feature", -1)
+        gt_type = video_info.get("traffic_accident_type", -1)
 
         place_name = place_map.get(place_id, f"place_{place_id}")
         feature_name = feature_map.get(feature_id, f"feature_{feature_id}")
