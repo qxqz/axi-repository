@@ -231,6 +231,18 @@ class SlowFastHierarchicalClassifier(nn.Module):
             self.head_reg = None
         self.use_regression_head = use_regression_head
 
+        # ── Head Neg: neg_a 직접 14-class 분류 (Phase 20) ──────────────
+        # visual + group_embed → 14개 과실비율 구간 직접 분류
+        # feature/a/b progress 의존 없이 독립적으로 예측
+        self.neg_a_bins = [0, 10, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100]
+        self.head_neg = nn.Sequential(
+            nn.Dropout(dropout),
+            nn.Linear(head_a_in, 256),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(256, len(self.neg_a_bins)),
+        )
+
         # ── neg_a_table: soft MAE loss용 ──────────────────────────────
         # (num_features, num_a_progress) — 셀 값: 해당 (feature, a_progress) 조합의
         # negligence_A 평균. 유효 조합만 채워지고 나머지는 0.
@@ -422,6 +434,11 @@ class SlowFastHierarchicalClassifier(nn.Module):
         # Regression head (실험 B: use_regression_head=True일 때만)
         if self.head_reg is not None:
             out["neg_a_pred"] = self.head_reg(bc_cat).squeeze(1)  # (B,)
+
+        # Phase 20: neg_a 직접 14-class 분류
+        out["logits_neg"] = self.head_neg(
+            torch.cat(head_a_in, dim=1)
+        )  # (B, 14)
 
         return out
 
