@@ -31,23 +31,33 @@
 
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
-| 145940 | phase19 eval | 2026-10-06 | 대기 | 3전략 비교 |
+| 145940 | phase19 eval | 2026-10-06 | 실패 (ckpt key 오류) | model_state_dict → model_state |
+| 145941 | phase19 eval | 2026-10-06 | 실패 (forward 반환) | Dict 반환인데 tuple unpack |
+| 145942 | phase19 eval | 2026-10-06 | **완료** | 3전략 비교 |
 
 ### 주요 지표 (Metrics)
 
-(실험 결과 대기 중)
+| 전략 | MAE_A | within_5 | within_10 | within_20 |
+|------|-------|----------|-----------|-----------|
+| top1 | **30.16** | 0.2054 | 0.2773 | 0.3995 |
+| top3_weighted | 30.34 | 0.1716 | 0.2305 | 0.3458 |
+| top5_weighted | 30.37 | 0.1698 | 0.2340 | 0.3388 |
 
-- 기준선:
-  - Phase 14 end-to-end: MAE=19.82
-  - Phase 18 Oracle (GT feature): MAE=0.27
-  - Phase 18 CV only: MAE=31.98
+- feat_top1_acc: 0.6837
+- feat_top3_recall: 0.8951
+- 기준선 Phase 14: MAE=19.82 → **대폭 퇴보**
 
-### 예상
-- Top-1 (acc≈0.70): MAE ~8-12
-- Top-3 weighted (recall≈0.90): MAE ~5-10
+### Feature별 MAE (top1, 치명적)
+- 추돌사고: **50.83** (n=271, leaf neg_A range: 0~100)
+- 추월사고: **46.99** (leaf 0~100)
+- 노면표시위반: **48.67** (leaf 0~100)
+- 상대차량 측면진입: **42.47** (leaf 0~100)
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- **가설 검증 결과**: (대기 중)
-- **성공 시**: feature 분류 정확도를 더 올리는 방향 (feature 그룹 축소, 앙상블 등)
-- **실패 시**: feature 내 leaf 간 과실비율 분산이 큰 경우 분석 필요
+- **가설 검증 결과**: ❌ **실패**
+- **근본 원인**: 같은 feature 내 leaf 간 과실비율 spread가 60~100. feature만으로는 과실비율 특정 불가.
+  - Oracle Level 1(MAE=0.27)은 GT neg_a 기준 최근접 leaf를 고르는 cheating이었음
+  - 평균을 쓰면 "추돌사고" feature의 mean=60인데 GT가 0 또는 100 → error=40~60
+- **결론**: a/b progress 분류는 필수. feature → hierarchy lookup 우회는 불가능.
+- **교훈**: Oracle Level 1의 "최근접" 전략과 실제 "평균" 전략의 괴리를 사전에 검증했어야 함.
