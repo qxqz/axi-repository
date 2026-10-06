@@ -266,10 +266,11 @@ def main() -> None:
             grp_ids = grp_ids.to(device)
 
             # forward — feature logits만 사용
-            logits_feat, _, _ = model(
+            out = model(
                 slow_frames, fast_frames, grp_ids,
                 conditioning_mode="soft",
             )
+            logits_feat = out["logits_feature"]
 
             # feature accuracy
             pred_feat = logits_feat.argmax(dim=1).cpu()
