@@ -237,8 +237,8 @@ def main() -> None:
         leaf_to_negligence=h_index["leaf_to_negligence"],
     ).to(device)
 
-    ckpt = torch.load(args.checkpoint, map_location=device)
-    model.load_state_dict(ckpt["model_state_dict"])
+    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    model.load_state_dict(ckpt["model_state"])
     model.eval()
     logger.info("모델 로드 완료")
 
