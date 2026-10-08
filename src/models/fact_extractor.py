@@ -1,18 +1,18 @@
-"""Phase 18: Fact 추출 오케스트레이터.
+"""Phase 18/21: Fact 추출 오케스트레이터.
 
-FeatureScorer + PriorityDetector를 통합하여 FactBundle을 생성한다.
-향후 ObjectTracker, EgoMotionRefiner 등 추가 모듈도 여기서 통합.
+FeatureScorer + PriorityDetector + ObjectTracker를 통합하여 FactBundle을 생성한다.
 
 사용법:
     extractor = FactExtractor(yolo_model_path="yolov8n.pt")
-    fact_bundle = extractor.extract(video_path, place_id=2)
+    fact_bundle = extractor.extract(video_path, place_id=2, image_labels=labels)
 """
 
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 
 from src.models.feature_scorer import FeatureScorer
+from src.models.object_tracker import ObjectTracker
 from src.models.priority_detector import PriorityDetector
 from src.models.rule_engine import FactBundle
 
@@ -36,6 +36,7 @@ class FactExtractor:
         mapping_path: str = "configs/mapping.json",
         yolo_model_name: str = "yolov8n.pt",
         use_priority: bool = True,
+        use_object_tracker: bool = True,
     ) -> None:
         self.feature_scorer = FeatureScorer(
             hierarchy_path=hierarchy_path,
@@ -48,17 +49,23 @@ class FactExtractor:
             self._priority_detector = PriorityDetector(
                 model_name=yolo_model_name,
             )
+        self.use_object_tracker = use_object_tracker
+        self._object_tracker: Optional[ObjectTracker] = None
+        if use_object_tracker:
+            self._object_tracker = ObjectTracker()
 
     def extract(
         self,
         video_path: str,
         place_id: Optional[int] = None,
+        image_labels: Optional[List[Dict]] = None,
     ) -> FactBundle:
         """영상에서 fact를 추출하여 FactBundle을 반환한다.
 
         Args:
             video_path: 입력 영상 경로.
             place_id: 사고 장소 코드 (교차로 여부 판단용).
+            image_labels: 프레임별 이미지 라벨 리스트 (GT bbox 기반 tracking용).
 
         Returns:
             FactBundle 객체.
@@ -88,8 +95,21 @@ class FactExtractor:
             bundle.set("priority", priority_result.get("priority", "unknown"))
             logger.info(f"Priority: {priority_result.get('priority')}")
 
-        # TODO (Step 2): ObjectTracker → opponent_trajectory, opponent_direction,
-        #   opponent_motion, relative_speed_change
-        # TODO (Step 3): EgoMotionRefiner → ego_motion 6분류
+        # Step 2: ObjectTracker (GT bbox 기반)
+        if image_labels and self._object_tracker:
+            tracker_result = self._object_tracker.track_from_labels(image_labels)
+
+            if tracker_result.opponent_direction != "unknown":
+                bundle.set("opponent_direction", tracker_result.opponent_direction)
+            if tracker_result.opponent_motion != "unknown":
+                bundle.set("opponent_motion", tracker_result.opponent_motion)
+            if tracker_result.collision_point != "unknown":
+                bundle.set("collision_point", tracker_result.collision_point)
+            if tracker_result.relative_speed_change is not None:
+                bundle.set("relative_speed_change", tracker_result.relative_speed_change)
+
+            # ego_motion 6분류 개선: refined 결과로 overwrite
+            if tracker_result.ego_motion_refined != "unknown":
+                bundle.set("ego_motion", tracker_result.ego_motion_refined)
 
         return bundle
