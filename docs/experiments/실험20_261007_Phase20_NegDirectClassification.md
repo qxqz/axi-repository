@@ -52,15 +52,43 @@
 - Checkpoint: `outputs/checkpoints/phase20/best_mae.pt`
 - Summary: `outputs/phase20/phase20_summary.json`
 
+## 3-2. Ablation: val split 공정 비교 (Job 146361)
+
+| Job ID | 구분 | 제출일 | 노드 | 비고 |
+|--------|------|--------|------|------|
+| 146361 | phase20 ablation | 2026-10-08 | moana-u3 | eval-only, 3 mode 순차 |
+
+### 목적
+Phase 20 MAE=7.33의 개선이 진짜인지, val split 차이(group_id vs feature_id) 때문인지 분리 검증.
+- Phase 20의 mae_lookup=7.78 vs Phase 14의 MAE=19.82: 동일 frozen 모델인데 다름 → split 의심
+
+### 3가지 Mode
+1. **fair_p14_on_p20split**: Phase14 ckpt + Phase20 feature_id split → 3단 lookup MAE만
+2. **fair_p20_on_p14split**: Phase20 ckpt + Phase14 group_id split → direct + lookup MAE
+3. **random_head_neg**: Phase14 ckpt(head_neg random) + Phase20 split → baseline
+
+### 결과 (Job 146361 완료, 30분 소요)
+
+| Mode | Checkpoint | Split | MAE lookup | MAE direct | feat_acc | a_acc | val_n |
+|------|-----------|-------|-----------|-----------|---------|-------|-------|
+| fair_p14_on_p20split | Phase14 | feature_id | **7.78** | — | 0.877 | 0.819 | 1866 |
+| fair_p20_on_p14split | Phase20 | group_id | **19.82** | **18.95** | 0.707 | 0.549 | 1876 |
+| random_head_neg | Phase14 | feature_id | 7.78 | 38.66 | 0.877 | 0.819 | 1866 |
+
+### 핵심 발견
+- **Phase14 모델을 Phase20 split으로 평가 → mae_lookup=7.78**: split만 바꿔도 MAE가 19.82→7.78
+- **Phase20 모델을 Phase14 split으로 평가 → mae_direct=18.95**: head_neg의 실제 개선은 0.87뿐
+- feature_id 기준 split은 같은 feature 내에서 train/val 분할 → feat_acc 0.877로 뻥튀기 (data leakage)
+- group_id 기준에서 feat_acc=0.707 → 현실적 수치
+
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- **가설 검증 결과**: ✅ **대성공**
+- **가설 검증 결과**: ❌ **MAE=7.33은 split artifact. 실제 MAE≈18.95**
 - **시사점**:
-  - 3단 분류(feature→a_progress→b_progress→leaf→neg_a)를 우회하고, **visual feature에서 neg_a를 직접 분류**하는 것이 훨씬 효과적
-  - Phase19의 실패(feature별 mean 사용)와 달리, 모델이 visual cue에서 직접 과실비율 구간을 학습함
-  - backbone freeze + head만 학습(~30 epoch)으로 빠르게 수렴
-  - 3단 lookup(MAE=7.78)과 direct(MAE=7.33)가 비슷한 수준 → 앙상블 효과 제한적(7.37)
+  - feature_id 기준 stratified split은 data leakage에 가까운 효과를 낳음
+  - head_neg 직접 분류는 3단 lookup 대비 0.87 소폭 개선 (19.82→18.95)
+  - **Phase 14의 MAE=19.82가 여전히 공정 기준선**
+- **교훈**: split 방식 변경 시 반드시 cross-split 검증 필수
 - **다음 작업**:
-  - Validation split에서의 결과이므로, 별도 Test set 평가 필요
-  - backbone unfreeze + fine-tune으로 추가 개선 가능성 검토
-  - within_5=84.5% → 나머지 15.5% 오차 원인 분석 (어떤 사고 유형에서 틀리는지)
+  - group_id split 기준으로 head_neg 재학습 후 공정 비교
+  - 또는 별도 Test set(2.Validation/) 사용한 최종 평가
