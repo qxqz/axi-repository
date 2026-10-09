@@ -32,13 +32,35 @@
 
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
-| (대기) | phase21 eval | 2026-10-09 | | ObjectTracker ON + OFF 비교 |
+| 146394 | phase21 eval | 2026-10-09 | 완료 | ObjectTracker ON + OFF 비교 |
 
 ### 주요 지표 (Metrics)
-(Job 완료 후 기록)
+
+| 지표 | ObjectTracker OFF (baseline) | ObjectTracker ON |
+|------|------|------|
+| MAE (A/B) | **31.98** | 32.61 (악화) |
+| Within 10 | 34.6% | 34.3% |
+| Within 20 | 50.3% | 50.4% |
+| Type Exact Match | 6.4% | **9.3%** (개선) |
+| Mean Confidence | 0.41 | 0.34 |
+
+### Fact 분포 (ObjectTracker ON)
+- `opponent_motion`: u_turn 297건 과다 (bbox 궤적으로 u_turn/회전 구분 어려움)
+- `ego_motion`: straight 901→755, u_turn 169건 신규 발생 (CV 기반보다 부정확)
+- `opponent_direction`: left 374, right 330, front 130
+- `collision_point`: front 4, side 2 (대부분 미탐지)
+
+### 로그/체크포인트 위치
+- Slurm Log: `logs/146394-phase21-eval.out`
+- 결과: `outputs/phase21/`, `outputs/phase21_baseline/`
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- (결과 대기)
-- **성공 시**: YOLO detection 기반 tracking으로 교체 → 라벨 없이도 동작
-- **실패 시**: 규칙 테이블 가중치 조정 / 규칙 추가
+- **가설 검증 결과**: 실패 — ObjectTracker가 MAE를 0.63 악화시킴
+- **시사점**:
+  - Type Exact Match 6.4%→9.3% 개선은 규칙 매칭 자체는 더 다양해졌다는 의미
+  - 그러나 opponent_motion의 u_turn 오분류(297건)가 틀린 규칙을 활성화시켜 MAE 악화
+  - GT bbox 궤적만으로는 motion 6분류 정확도가 부족
+- **다음 작업**:
+  - 규칙 테이블 가중치/threshold 조정
+  - 또는 end-to-end(Phase 14, MAE=19.82) 접근 재강화

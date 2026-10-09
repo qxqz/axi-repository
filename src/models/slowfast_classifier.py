@@ -139,6 +139,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         leaf_to_negligence: Optional[Dict] = None,
         use_regression_head: bool = False,
         spatial_feat_dim: int = 0,
+        bbox_feat_dim: int = 0,
     ) -> None:
         super().__init__()
 
@@ -166,12 +167,25 @@ class SlowFastHierarchicalClassifier(nn.Module):
             self.spatial_proj = None
             spatial_proj_dim = 0
 
+        # ── Bbox Feature Projection (Phase 22) ────────────────────────
+        self.bbox_feat_dim = bbox_feat_dim
+        if bbox_feat_dim > 0:
+            self.bbox_proj = nn.Sequential(
+                nn.Linear(bbox_feat_dim, 64),
+                nn.ReLU(inplace=True),
+                nn.Linear(64, 32),
+            )
+            bbox_proj_dim = 32
+        else:
+            self.bbox_proj = None
+            bbox_proj_dim = 0
+
         # ── 임베딩 ────────────────────────────────────────────────────
         self.group_embed = nn.Embedding(num_groups, group_embed_dim)
         self.feature_embed = nn.Embedding(num_features, feature_embed_dim)
 
         # ── Head A: feature_id 분류 ────────────────────────────────────
-        head_a_in = visual_dim + group_embed_dim + spatial_proj_dim
+        head_a_in = visual_dim + group_embed_dim + spatial_proj_dim + bbox_proj_dim
         self.head_a = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_a_in, 512),
@@ -181,7 +195,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         )
 
         # ── Head B: a_progress 분류 ────────────────────────────────────
-        head_bc_in = visual_dim + feature_embed_dim + spatial_proj_dim
+        head_bc_in = visual_dim + feature_embed_dim + spatial_proj_dim + bbox_proj_dim
         self.head_b = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_bc_in, 512),
@@ -320,6 +334,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         feature_ids: Optional[torch.Tensor] = None,
         conditioning_mode: str = "soft",
         spatial_feat: Optional[torch.Tensor] = None,
+        bbox_feat: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """순전파.
 
@@ -359,11 +374,19 @@ class SlowFastHierarchicalClassifier(nn.Module):
         else:
             s_proj = None
 
+        # Bbox feature projection (Phase 22)
+        if self.bbox_proj is not None and bbox_feat is not None:
+            b_proj = self.bbox_proj(bbox_feat)                  # (B, 32)
+        else:
+            b_proj = None
+
         # ── Head A: feature_id 분류 ────────────────────────────────────
         g_emb = self.group_embed(group_ids)                     # (B, 32)
         head_a_in = [visual, g_emb]
         if s_proj is not None:
             head_a_in.append(s_proj)
+        if b_proj is not None:
+            head_a_in.append(b_proj)
         logits_a_head = self.head_a(
             torch.cat(head_a_in, dim=1)
         )                                                        # (B, num_features)
@@ -404,6 +427,8 @@ class SlowFastHierarchicalClassifier(nn.Module):
         head_bc_in = [visual, f_emb]
         if s_proj is not None:
             head_bc_in.append(s_proj)
+        if b_proj is not None:
+            head_bc_in.append(b_proj)
         bc_cat = torch.cat(head_bc_in, dim=1)
 
         logits_b_head = self.head_b(bc_cat)                      # (B, num_a_progress)
