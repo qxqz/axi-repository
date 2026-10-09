@@ -601,18 +601,46 @@ def main() -> None:
         bbox_feat_dim=cfg["bbox_feat_dim"],
     ).to(device)
 
-    # Warm-start (Phase 14 checkpoint, strict=False)
+    # Warm-start (Phase 14 checkpoint — Head 차원이 다르므로 부분 복사)
     resume_path = cfg.get("resume_ckpt")
     if resume_path and Path(resume_path).exists():
         logger.info(f"  warm-start: {resume_path}")
         ckpt = torch.load(resume_path, map_location=device, weights_only=True)
-        missing, unexpected = model.load_state_dict(
-            ckpt["model_state"], strict=False,
+        ckpt_state = ckpt["model_state"]
+        model_state = model.state_dict()
+
+        loaded, skipped = 0, 0
+        for key in ckpt_state:
+            if key not in model_state:
+                skipped += 1
+                continue
+            if ckpt_state[key].shape != model_state[key].shape:
+                # Head Linear weight/bias: 입력 차원 확장 (bbox_proj 32d 추가)
+                # 기존 차원까지만 복사하고 나머지는 랜덤 초기화 유지
+                ckpt_shape = ckpt_state[key].shape
+                model_shape = model_state[key].shape
+                if len(ckpt_shape) == 2 and len(model_shape) == 2:
+                    # weight: (out, in_old) → (out, in_new) — in_old 부분만 복사
+                    min_out = min(ckpt_shape[0], model_shape[0])
+                    min_in = min(ckpt_shape[1], model_shape[1])
+                    model_state[key][:min_out, :min_in] = ckpt_state[key][:min_out, :min_in]
+                    logger.info(
+                        f"  부분 복사: {key} {ckpt_shape} → {model_shape}"
+                    )
+                else:
+                    logger.warning(f"  shape 불일치 skip: {key} {ckpt_shape} vs {model_shape}")
+                    skipped += 1
+                    continue
+                loaded += 1
+            else:
+                model_state[key] = ckpt_state[key]
+                loaded += 1
+
+        model.load_state_dict(model_state)
+        logger.info(
+            f"  ✓ warm-start 완료: {loaded}개 로드, {skipped}개 skip "
+            f"(saved epoch={ckpt.get('epoch', '?')})"
         )
-        logger.info(f"  missing keys: {len(missing)} (bbox_proj 등 새 파라미터)")
-        if unexpected:
-            logger.warning(f"  unexpected keys: {unexpected[:5]}")
-        logger.info(f"  ✓ warm-start 완료 (saved epoch={ckpt.get('epoch', '?')})")
     else:
         logger.warning(f"  체크포인트 없음: {resume_path} — cold start")
 
