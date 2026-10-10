@@ -31,13 +31,31 @@
 
 | Job ID | 구분 | 제출일 | 결과 | 비고 |
 |--------|------|--------|------|------|
-| (대기) | phase22 train | 2026-10-09 | | Phase14 warm-start + bbox feat |
+| 146411 | phase22 train | 2026-10-09 | 실패 | shape mismatch (head_a 2336→2368) |
+| 146413 | phase22 train | 2026-10-09 | (실행 중) | 부분 복사로 수정 후 재제출 |
 
 ### 주요 지표 (Metrics)
-(Job 완료 후 기록)
+
+| 지표 | Phase 22 | Phase 14 (기준) |
+|------|----------|-----------------|
+| **MAE** | **20.21** | **19.82** |
+| Feature 정확도 | 0.687 | ~0.69 |
+| A 정확도 | 0.537 (oracle 0.736) | 0.521 (oracle 0.714) |
+| B 정확도 | 0.513 (oracle 0.691) | 0.508 (oracle 0.690) |
+| Feature Top-3 | 0.893 | ~0.88 |
+| ±10 이내 | 0.641 | ~0.64 |
+| ±20 이내 | 0.710 | ~0.71 |
+
+- Early stopping: epoch 15 best → epoch 30 종료 (patience=15)
+- 학습 시간: 22h 36m (moana-u3, GPU 1장)
+- 로그: `logs/146413-phase22-bbox.out`
+- 체크포인트: `outputs/checkpoints/phase22_car/`
+- 평가 결과: `outputs/phase22_car_eval.json`
 
 ## 4. 결론 및 향후 계획 (Next Step)
 
-- (결과 대기)
-- **성공 시 (MAE < 19)**: bbox feature → YOLO detection 기반으로 교체 (GT 의존 제거)
-- **실패 시**: bbox feature 차원 확장 (옵션 B: LSTM 인코딩) 또는 feature 선택 분석
+- **가설 검증 결과**: 실패 — MAE 20.21로 Phase 14(19.82) 대비 0.39 악화
+- **시사점**:
+  - GT bbox 20-dim 통계 feature를 concat하는 방식은 SlowFast backbone이 이미 학습한 정보와 중복되거나, 오히려 noise로 작용
+  - A/B 정확도가 미세 개선(+1.6%/+0.5%)됐지만 MAE 개선으로 이어지지 않음
+  - bbox feature가 유효하려면 더 풍부한 temporal encoding(LSTM 등)이 필요할 수 있으나, 투자 대비 효과 불확실

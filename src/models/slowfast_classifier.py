@@ -140,6 +140,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         use_regression_head: bool = False,
         spatial_feat_dim: int = 0,
         bbox_feat_dim: int = 0,
+        feature_groups: Optional[Dict] = None,
     ) -> None:
         super().__init__()
 
@@ -147,6 +148,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         self.num_features = num_features
         self.num_a_progress = num_a_progress
         self.num_b_progress = num_b_progress
+        self.feature_groups = feature_groups
 
         # ── 백본 ──────────────────────────────────────────────────────
         self.slow_pathway = _make_slow_pathway()
@@ -184,14 +186,47 @@ class SlowFastHierarchicalClassifier(nn.Module):
         self.group_embed = nn.Embedding(num_groups, group_embed_dim)
         self.feature_embed = nn.Embedding(num_features, feature_embed_dim)
 
-        # ── Head A: feature_id 분류 ────────────────────────────────────
+        # ── Feature Group 설정 (Phase 23) ─────────────────────────────
+        if feature_groups is not None:
+            self.num_fg_groups = feature_groups["n_groups"]
+            # feature_id → fg_group_id 매핑 텐서
+            feat_to_fg = torch.zeros(num_features, dtype=torch.long)
+            for fid_str, gid in feature_groups["feature_to_group"].items():
+                fid = int(fid_str)
+                if fid < num_features:
+                    feat_to_fg[fid] = int(gid)
+            self.register_buffer("feat_to_fg", feat_to_fg)
+
+            # fg_group → feature 변환 행렬 (soft conditioning용)
+            # (num_fg_groups, num_features) — 각 그룹 내 feature에 균등 가중치
+            fg_to_feat = torch.zeros(self.num_fg_groups, num_features)
+            for gid_str, feat_ids in feature_groups["group_to_features"].items():
+                gid = int(gid_str)
+                valid_fids = [f for f in feat_ids if f < num_features]
+                if valid_fids:
+                    for fid in valid_fids:
+                        fg_to_feat[gid, fid] = 1.0 / len(valid_fids)
+            self.register_buffer("fg_to_feat_matrix", fg_to_feat)
+
+            # fg 대표 feature_id
+            fg_rep = torch.zeros(self.num_fg_groups, dtype=torch.long)
+            for gid_str, fid in feature_groups["fg_representative"].items():
+                fg_rep[int(gid_str)] = int(fid)
+            self.register_buffer("fg_representative", fg_rep)
+
+            head_a_out = self.num_fg_groups
+        else:
+            self.num_fg_groups = 0
+            head_a_out = num_features
+
+        # ── Head A: feature (또는 fg_group) 분류 ──────────────────────
         head_a_in = visual_dim + group_embed_dim + spatial_proj_dim + bbox_proj_dim
         self.head_a = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_a_in, 512),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            nn.Linear(512, num_features),
+            nn.Linear(512, head_a_out),
         )
 
         # ── Head B: a_progress 분류 ────────────────────────────────────
@@ -214,11 +249,24 @@ class SlowFastHierarchicalClassifier(nn.Module):
         )
 
         # ── 마스크 사전 계산 ───────────────────────────────────────────
-        # group별 유효 feature 마스크
-        self.register_buffer(
-            "group_feature_mask",
-            self._build_mask(num_groups, num_features, group_to_features),
-        )
+        if self.num_fg_groups > 0:
+            # group별 유효 fg_group 마스크
+            group_to_fg: Dict[int, List[int]] = {i: [] for i in range(num_groups)}
+            for gid, feat_ids in group_to_features.items():
+                for fid in feat_ids:
+                    fg_id = int(feat_to_fg[fid].item())
+                    if fg_id not in group_to_fg[gid]:
+                        group_to_fg[gid].append(fg_id)
+            self.register_buffer(
+                "group_feature_mask",
+                self._build_mask(num_groups, self.num_fg_groups, group_to_fg),
+            )
+        else:
+            # 기존: group별 유효 feature 마스크
+            self.register_buffer(
+                "group_feature_mask",
+                self._build_mask(num_groups, num_features, group_to_features),
+            )
         # feature별 유효 a_progress 마스크
         self.register_buffer(
             "feature_a_mask",
@@ -380,7 +428,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         else:
             b_proj = None
 
-        # ── Head A: feature_id 분류 ────────────────────────────────────
+        # ── Head A: feature (또는 fg_group) 분류 ──────────────────────
         g_emb = self.group_embed(group_ids)                     # (B, 32)
         head_a_in = [visual, g_emb]
         if s_proj is not None:
@@ -389,39 +437,58 @@ class SlowFastHierarchicalClassifier(nn.Module):
             head_a_in.append(b_proj)
         logits_a_head = self.head_a(
             torch.cat(head_a_in, dim=1)
-        )                                                        # (B, num_features)
+        )                                                        # (B, head_a_out)
 
-        # group별 유효 feature 마스킹
-        g_mask = self.group_feature_mask[group_ids]             # (B, num_features)
+        # group별 유효 마스킹
+        g_mask = self.group_feature_mask[group_ids]             # (B, head_a_out)
         logits_feature = logits_a_head.masked_fill(~g_mask, -1e9)
 
-        feat_probs = F.softmax(logits_a_head, dim=1)            # (B, num_features)
+        if self.num_fg_groups > 0:
+            # Phase 23: fg_group 모드
+            # fg_probs → feat_probs 변환 (Head B/C conditioning용)
+            fg_probs = F.softmax(logits_a_head, dim=1)           # (B, num_fg_groups)
+            feat_probs = fg_probs @ self.fg_to_feat_matrix       # (B, num_features)
+        else:
+            feat_probs = F.softmax(logits_a_head, dim=1)         # (B, num_features)
 
         # ── Feature Conditioning (mode별 분기) ────────────────────────
         if conditioning_mode == "gt_hard":
             # GT feature_id를 직접 embedding lookup
-            # feature_ids는 반드시 전달되어야 함
             assert feature_ids is not None, "gt_hard 모드는 feature_ids 필수"
             f_emb = self.feature_embed(feature_ids)             # (B, feature_embed_dim)
             conditioning_ids = feature_ids
 
         elif conditioning_mode == "topk_sample":
-            # Top-3 중 하나를 랜덤 샘플링
+            # Top-3 중 하나를 랜덤 샘플링 (feature_id 공간에서)
             B = logits_a_head.size(0)
-            top3_idx = feat_probs.topk(
-                min(3, feat_probs.size(1)), dim=1
-            ).indices                                            # (B, 3)
-            rand_col = torch.randint(
-                top3_idx.size(1), (B,), device=logits_a_head.device
-            )                                                    # (B,)
-            sampled_ids = top3_idx[torch.arange(B, device=logits_a_head.device), rand_col]
+            if self.num_fg_groups > 0:
+                # fg top-3 → 대표 feature_id로 변환
+                top3_fg = fg_probs.topk(
+                    min(3, fg_probs.size(1)), dim=1
+                ).indices                                        # (B, 3)
+                rand_col = torch.randint(
+                    top3_fg.size(1), (B,), device=logits_a_head.device
+                )
+                sampled_fg = top3_fg[torch.arange(B, device=logits_a_head.device), rand_col]
+                sampled_ids = self.fg_representative[sampled_fg]
+            else:
+                top3_idx = feat_probs.topk(
+                    min(3, feat_probs.size(1)), dim=1
+                ).indices                                        # (B, 3)
+                rand_col = torch.randint(
+                    top3_idx.size(1), (B,), device=logits_a_head.device
+                )
+                sampled_ids = top3_idx[torch.arange(B, device=logits_a_head.device), rand_col]
             f_emb = self.feature_embed(sampled_ids)             # (B, feature_embed_dim)
             conditioning_ids = sampled_ids
 
         else:
             # "soft": feat_probs 가중합 (Phase 8/10 방식, 추론 기본값)
             f_emb = feat_probs @ self.feature_embed.weight      # (B, feature_embed_dim)
-            conditioning_ids = logits_feature.argmax(dim=1)
+            if self.num_fg_groups > 0:
+                conditioning_ids = self.fg_representative[logits_feature.argmax(dim=1)]
+            else:
+                conditioning_ids = logits_feature.argmax(dim=1)
 
         # ── Head B: a_progress 분류 ───────────────────────────────────
         head_bc_in = [visual, f_emb]
@@ -487,6 +554,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
 def build_hierarchy_index(
     hierarchy: Dict,
     mapping: Dict,
+    feature_groups: Optional[Dict] = None,
 ) -> Dict:
     """hierarchy.json과 mapping.json으로 계층적 인덱스를 구성한다.
 
@@ -595,7 +663,7 @@ def build_hierarchy_index(
     num_a_progress = max(a_progress_to_id.values()) + 1  # 예: 0~179 → 180
     num_b_progress = max(b_progress_to_id.values()) + 1  # 예: 0~173 → 174
 
-    return {
+    result = {
         "object_to_id": object_to_id,
         "place_to_id": place_to_id,
         "feature_to_id": feature_to_id,
@@ -612,3 +680,12 @@ def build_hierarchy_index(
         "num_a_progress": num_a_progress,
         "num_b_progress": num_b_progress,
     }
+
+    # Phase 23: feature group 정보 추가
+    if feature_groups is not None:
+        feat_to_fg = {int(k): int(v)
+                      for k, v in feature_groups["feature_to_group"].items()}
+        result["feature_groups"] = feature_groups
+        result["feature_to_fg"] = feat_to_fg
+
+    return result
