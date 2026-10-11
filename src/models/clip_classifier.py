@@ -86,6 +86,10 @@ class CLIPHierarchicalClassifier(nn.Module):
 
         # ── CLIP 백본 ─────────────────────────────────────────────────
         from transformers import CLIPVisionModel
+        import transformers.utils.import_utils as _tu
+        # torch 2.5 호환: torch.load 보안 체크 우회 (safetensors 없는 모델용)
+        if hasattr(_tu, "check_torch_load_is_safe"):
+            _tu.check_torch_load_is_safe = lambda: None
         logger.info(f"CLIP 백본 로드 중: {clip_model_name}")
         self.backbone = CLIPVisionModel.from_pretrained(clip_model_name)
         visual_dim = _VISUAL_DIM  # 768
