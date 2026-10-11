@@ -26,6 +26,9 @@ mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase24_car"
 cd "${REPO_ROOT}/working_dir"
 git pull
 
+# torch 2.5 + transformers 호환: pytorch_model.bin 로드 허용
+export TRANSFORMERS_ALLOW_UNSAFE_DESERIALIZATION=1
+
 python -u src/phase24_train.py \
     --split Training
 
