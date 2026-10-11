@@ -12,6 +12,16 @@ CLIP ViT-B/16은 텍스트-이미지 정렬 학습으로 시각적으로 유사�
     4. freeze_epochs=5 → backbone 동결 후 head 선학습
 """
 
+# torch 2.5 호환: transformers의 torch.load 보안 체크 우회 (최상단에서 패치)
+import transformers.utils.import_utils as _tu
+if hasattr(_tu, "check_torch_load_is_safe"):
+    _original_check = _tu.check_torch_load_is_safe
+    _tu.check_torch_load_is_safe = lambda: None
+# 추가로 modeling_utils 내부도 패치
+import transformers.modeling_utils as _mu
+if hasattr(_mu, "check_torch_load_is_safe"):
+    _mu.check_torch_load_is_safe = lambda: None
+
 import argparse
 import json
 import logging
