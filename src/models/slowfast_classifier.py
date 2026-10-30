@@ -140,6 +140,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         use_regression_head: bool = False,
         spatial_feat_dim: int = 0,
         bbox_feat_dim: int = 0,
+        traj_seq_dim: int = 0,
         feature_groups: Optional[Dict] = None,
     ) -> None:
         super().__init__()
@@ -182,6 +183,18 @@ class SlowFastHierarchicalClassifier(nn.Module):
             self.bbox_proj = None
             bbox_proj_dim = 0
 
+        # ── Trajectory Temporal Encoder (Phase 25) ────────────────────
+        self.traj_seq_dim = traj_seq_dim
+        if traj_seq_dim > 0:
+            from src.models.trajectory_encoder import TrajectoryEncoder, TRAJ_OUT_DIM
+            self.traj_encoder = TrajectoryEncoder(
+                in_channels=traj_seq_dim, out_dim=TRAJ_OUT_DIM,
+            )
+            traj_proj_dim = TRAJ_OUT_DIM  # 64
+        else:
+            self.traj_encoder = None
+            traj_proj_dim = 0
+
         # ── 임베딩 ────────────────────────────────────────────────────
         self.group_embed = nn.Embedding(num_groups, group_embed_dim)
         self.feature_embed = nn.Embedding(num_features, feature_embed_dim)
@@ -220,7 +233,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
             head_a_out = num_features
 
         # ── Head A: feature (또는 fg_group) 분류 ──────────────────────
-        head_a_in = visual_dim + group_embed_dim + spatial_proj_dim + bbox_proj_dim
+        head_a_in = visual_dim + group_embed_dim + spatial_proj_dim + bbox_proj_dim + traj_proj_dim
         self.head_a = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_a_in, 512),
@@ -230,7 +243,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         )
 
         # ── Head B: a_progress 분류 ────────────────────────────────────
-        head_bc_in = visual_dim + feature_embed_dim + spatial_proj_dim + bbox_proj_dim
+        head_bc_in = visual_dim + feature_embed_dim + spatial_proj_dim + bbox_proj_dim + traj_proj_dim
         self.head_b = nn.Sequential(
             nn.Dropout(dropout),
             nn.Linear(head_bc_in, 512),
@@ -383,6 +396,7 @@ class SlowFastHierarchicalClassifier(nn.Module):
         conditioning_mode: str = "soft",
         spatial_feat: Optional[torch.Tensor] = None,
         bbox_feat: Optional[torch.Tensor] = None,
+        traj_seq: Optional[torch.Tensor] = None,
     ) -> Dict[str, torch.Tensor]:
         """순전파.
 
@@ -428,6 +442,13 @@ class SlowFastHierarchicalClassifier(nn.Module):
         else:
             b_proj = None
 
+        # Trajectory temporal encoding (Phase 25)
+        if self.traj_encoder is not None and traj_seq is not None:
+            # traj_seq: (B, T, C) → (B, C, T) for Conv1d
+            t_proj = self.traj_encoder(traj_seq.permute(0, 2, 1))  # (B, 64)
+        else:
+            t_proj = None
+
         # ── Head A: feature (또는 fg_group) 분류 ──────────────────────
         g_emb = self.group_embed(group_ids)                     # (B, 32)
         head_a_in = [visual, g_emb]
@@ -435,6 +456,8 @@ class SlowFastHierarchicalClassifier(nn.Module):
             head_a_in.append(s_proj)
         if b_proj is not None:
             head_a_in.append(b_proj)
+        if t_proj is not None:
+            head_a_in.append(t_proj)
         logits_a_head = self.head_a(
             torch.cat(head_a_in, dim=1)
         )                                                        # (B, head_a_out)
@@ -496,6 +519,8 @@ class SlowFastHierarchicalClassifier(nn.Module):
             head_bc_in.append(s_proj)
         if b_proj is not None:
             head_bc_in.append(b_proj)
+        if t_proj is not None:
+            head_bc_in.append(t_proj)
         bc_cat = torch.cat(head_bc_in, dim=1)
 
         logits_b_head = self.head_b(bc_cat)                      # (B, num_a_progress)
