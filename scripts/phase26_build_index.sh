@@ -19,7 +19,7 @@ source /data/$USER/anaconda3/bin/activate
 conda activate axi
 
 # Paths
-REPO_ROOT=/data/cyclamen/repos/202609
+REPO_ROOT=/data/cyclamen/repos/202609/working_dir
 
 cd ${REPO_ROOT}
 git pull
