@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+import torch
 
 # 프로젝트 루트를 sys.path에 추가 (어디서 실행해도 동작하도록)
 _REPO_ROOT = Path(__file__).parent.parent.parent
