@@ -81,13 +81,22 @@ def predict_single(
     place_id = s1_result["place_top3"][0][0]
     object_name = s1_result["object_top3"][0][1]
     place_name = s1_result["place_top3"][0][1]
-    group_id = object_id * 15 + place_id
+    raw_group_id = object_id * 15 + place_id
 
     # Stage 2: SlowFast → feature top-K
     model = sf_ctx["model"]
     cfg = sf_ctx["cfg"]
     device = sf_ctx["device"]
+    h_index = sf_ctx["hierarchy_index"]
     id_to_feature = {int(k): v for k, v in mapping["feature"].items()}
+
+    # raw group_id → 재매핑된 내부 group_id
+    raw_to_gid = h_index["raw_gid_to_group_id"]
+    if raw_group_id not in raw_to_gid:
+        # 학습 데이터에 없는 object/place 조합 → 가장 가까운 group 사용
+        group_id = 0
+    else:
+        group_id = raw_to_gid[raw_group_id]
 
     slow_t, fast_t = _extract_frames(video_path, cfg)
     slow_t = slow_t.to(device)
