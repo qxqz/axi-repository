@@ -177,6 +177,11 @@ def evaluate_e2e(
             import traceback
             logger.warning(f"  [{i+1}] 예측 실패 ({sample.video_name}): {e}\n{traceback.format_exc()}")
             failed += 1
+            # CUDA assert 발생 시 디바이스 상태 복구
+            try:
+                torch.cuda.synchronize()
+            except RuntimeError:
+                pass
             continue
 
         # RAG 검색

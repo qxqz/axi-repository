@@ -28,6 +28,7 @@ git pull
 mkdir -p ${REPO_ROOT}/logs
 
 echo "======== RAG E2E Evaluation ========"
+export CUDA_LAUNCH_BLOCKING=1
 python -u src/rag/eval_e2e.py \
     --clip_ckpt "/data/cyclamen/repos/202609/outputs/checkpoints/clip_stage1/clip_accident_best.pt" \
     --sf_ckpt "/data/cyclamen/repos/202609/outputs/checkpoints/phase10_car/phase10_best.pt" \
