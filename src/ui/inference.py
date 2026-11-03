@@ -184,7 +184,7 @@ def load_model(ckpt_path: str) -> Dict[str, Any]:  # noqa: C901
         leaf_to_negligence=h_index["leaf_to_negligence"],
     ).to(device)
 
-    model.load_state_dict(ckpt["model_state"])
+    model.load_state_dict(ckpt["model_state"], strict=False)
     model.eval()
     logger.info(f"  체크포인트 로드 완료 (epoch={ckpt.get('epoch', '?')})")
 
