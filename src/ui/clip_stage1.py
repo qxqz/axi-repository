@@ -97,7 +97,7 @@ def load_clip_model(ckpt_path: str) -> Dict:
     ).to(device)
 
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
-    model.load_state_dict(ckpt.get("model_state", ckpt))
+    model.load_state_dict(ckpt.get("model_state_dict", ckpt.get("model_state", ckpt)))
     model.eval()
     logger.info("  CLIP 체크포인트 로드 완료")
 
