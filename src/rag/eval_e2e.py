@@ -174,7 +174,8 @@ def evaluate_e2e(
                 sample.video_path, clip_ctx, sf_ctx, mapping, top_k_feat
             )
         except Exception as e:
-            logger.warning(f"  [{i+1}] 예측 실패 ({sample.video_name}): {e}")
+            import traceback
+            logger.warning(f"  [{i+1}] 예측 실패 ({sample.video_name}): {e}\n{traceback.format_exc()}")
             failed += 1
             continue
 
