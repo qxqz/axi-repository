@@ -173,8 +173,8 @@ def evaluate_e2e(
         gt_neg_a = sample.negligence_rate_a
         gt_neg_b = sample.negligence_rate_b
 
-        # GT object/place 추출 (video_label에서) — int ID를 이름으로 변환
-        vl = sample.video_label
+        # GT object/place 추출 (video_label.video에서) — int ID를 이름으로 변환
+        vl = sample.video_label.get("video", {})
         gt_object_id = vl.get("accident_object", -1)
         gt_place_id = vl.get("accident_place", -1)
         try:
