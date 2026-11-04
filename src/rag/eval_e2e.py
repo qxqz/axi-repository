@@ -132,8 +132,14 @@ def evaluate_e2e(
     top_k_feat: int = 3,
     top_k_rag: int = 5,
     max_samples: int = 0,
+    ablation: str = "none",
 ) -> None:
-    """E2E 평가 실행."""
+    """E2E 평가 실행.
+
+    Args:
+        ablation: 'none'=전체 예측, 'gt_s1'=GT object/place+예측 feature,
+                  'gt_feat'=예측 object/place+GT feature, 'full_gt'=전체 GT(Oracle)
+    """
     from src.data.dataset_loader import load_dataset
     from src.rag.retriever import HybridRetriever
 
@@ -166,7 +172,9 @@ def evaluate_e2e(
     # 역매핑: name → id
     object_to_id = {v: int(k) for k, v in mapping["object"].items()}
     place_to_id = {v: int(k) for k, v in mapping["place"].items()}
+    id_to_feature = {int(k): v for k, v in mapping["feature"].items()}
 
+    logger.info(f"=== Ablation 모드: {ablation} ===")
     start_time = time.time()
 
     for i, sample in enumerate(samples):
@@ -199,11 +207,40 @@ def evaluate_e2e(
                 pass
             continue
 
+        # GT feature 추출 (ablation용)
+        gt_feature_id = vl.get("accident_place_feature", -1)
+        try:
+            gt_feature_name = id_to_feature.get(int(gt_feature_id), "")
+        except (ValueError, TypeError):
+            gt_feature_name = ""
+
+        # ablation에 따라 쿼리 구성
+        if ablation == "gt_s1":
+            # GT object/place + 예측 feature
+            rag_object = gt_object
+            rag_place = gt_place
+            rag_features = pred["feature_preds"]
+        elif ablation == "gt_feat":
+            # 예측 object/place + GT feature
+            rag_object = pred["object_pred"]
+            rag_place = pred["place_pred"]
+            rag_features = [gt_feature_name] if gt_feature_name else pred["feature_preds"]
+        elif ablation == "full_gt":
+            # 전체 GT (Oracle 재현)
+            rag_object = gt_object
+            rag_place = gt_place
+            rag_features = [gt_feature_name] if gt_feature_name else []
+        else:
+            # none: 전체 예측
+            rag_object = pred["object_pred"]
+            rag_place = pred["place_pred"]
+            rag_features = pred["feature_preds"]
+
         # RAG 검색
         results = retriever.search_from_predictions(
-            object_pred=pred["object_pred"],
-            place_pred=pred["place_pred"],
-            feature_preds=pred["feature_preds"],
+            object_pred=rag_object,
+            place_pred=rag_place,
+            feature_preds=rag_features,
             top_k=top_k_rag,
         )
 
@@ -291,6 +328,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--top_k_feat", type=int, default=3)
     parser.add_argument("--top_k_rag", type=int, default=5)
     parser.add_argument("--max_samples", type=int, default=0)
+    parser.add_argument(
+        "--ablation", type=str, default="none",
+        choices=["none", "gt_s1", "gt_feat", "full_gt"],
+        help="none=전체예측, gt_s1=GT obj/place, gt_feat=GT feature, full_gt=Oracle",
+    )
     return parser.parse_args()
 
 
@@ -304,4 +346,5 @@ if __name__ == "__main__":
         top_k_feat=args.top_k_feat,
         top_k_rag=args.top_k_rag,
         max_samples=args.max_samples,
+        ablation=args.ablation,
     )
