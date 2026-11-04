@@ -218,6 +218,18 @@ def evaluate_e2e(
         errors_a.append(abs(pred_neg_a - gt_neg_a))
         errors_b.append(abs(pred_neg_b - gt_neg_b))
 
+        # 디버그: 처음 5건 상세 출력
+        if i < 5:
+            logger.info(
+                f"  [DEBUG {i}] GT=({gt_neg_a},{gt_neg_b}) "
+                f"Pred=({pred_neg_a},{pred_neg_b}) "
+                f"obj={pred['object_pred']}(gt={gt_object}) "
+                f"place={pred['place_pred']}(gt={gt_place}) "
+                f"feat={pred['feature_preds'][:2]} "
+                f"rag_top1_score={results[0]['score']:.3f}" if results else
+                f"  [DEBUG {i}] GT=({gt_neg_a},{gt_neg_b}) Pred=({pred_neg_a},{pred_neg_b}) NO RAG RESULTS"
+            )
+
         # object/place 정확도
         if pred["object_pred"] == gt_object:
             object_correct += 1
