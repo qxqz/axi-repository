@@ -75,9 +75,9 @@ class HybridRetriever:
                     p = entry.get(side, {})
                     if p.get("signal"):
                         keyword_count[p["signal"]] += 1
-                    for action in p.get("action", []):
+                    for action in (p.get("action") or []):
                         keyword_count[action] += 1
-                    for timing in p.get("timing", []):
+                    for timing in (p.get("timing") or []):
                         keyword_count[timing] += 1
             # 출현 빈도 50% 이상 키워드만 유지
             threshold = n * 0.5
