@@ -7,6 +7,7 @@ BM25(키워드) + Dense(의미) 점수를 가중합으로 결합하여 최종 �
 import json
 import pickle
 from pathlib import Path
+from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 import faiss
@@ -51,6 +52,40 @@ class HybridRetriever:
         # 메타데이터 로드
         with open(index_dir / "metadata.json", "r", encoding="utf-8") as f:
             self.metadata: List[Dict] = json.load(f)
+
+        # feature별 KB 키워드 맵 구축 (쿼리 보강용)
+        self.feature_keywords = self._build_feature_keyword_map()
+
+    def _build_feature_keyword_map(self) -> Dict[str, List[str]]:
+        """feature별 parsed 키워드를 수집하여 빈도순 상위 키워드를 반환.
+
+        같은 feature의 모든 KB 엔트리에서 signal/action/timing 키워드를
+        수집하고, 출현 빈도 50% 이상인 키워드만 보강용으로 사용한다.
+        """
+        feature_entries: Dict[str, List[Dict]] = defaultdict(list)
+        for entry in self.kb:
+            feature_entries[entry["feature"]].append(entry)
+
+        result: Dict[str, List[str]] = {}
+        for feature, entries in feature_entries.items():
+            n = len(entries)
+            keyword_count: Dict[str, int] = defaultdict(int)
+            for entry in entries:
+                for side in ["parsed_A", "parsed_B"]:
+                    p = entry.get(side, {})
+                    if p.get("signal"):
+                        keyword_count[p["signal"]] += 1
+                    for action in p.get("action", []):
+                        keyword_count[action] += 1
+                    for timing in p.get("timing", []):
+                        keyword_count[timing] += 1
+            # 출현 빈도 50% 이상 키워드만 유지
+            threshold = n * 0.5
+            keywords = [kw for kw, cnt in keyword_count.items() if cnt >= threshold]
+            # 빈도순 정렬
+            keywords.sort(key=lambda kw: keyword_count[kw], reverse=True)
+            result[feature] = keywords
+        return result
 
     def _filter_by_metadata(
         self,
@@ -143,23 +178,54 @@ class HybridRetriever:
         place_pred: str,
         feature_preds: List[str],
         top_k: int = 5,
+        enrich_query: bool = False,
+        aggregate: str = "top1",
     ) -> List[Dict]:
         """Stage 1 모델 예측 결과로부터 검색 쿼리 생성 후 검색.
 
         Args:
             object_pred: object 예측 (예: "차대차")
             place_pred: place 예측 (예: "교차로")
-            feature_preds: feature top-K 예측 리스트 (예: ["직진vs좌회전", "직진vs직진"])
+            feature_preds: feature top-K 예측 리스트
             top_k: 반환할 결과 수
+            enrich_query: True면 feature별 KB 키워드로 쿼리 보강
+            aggregate: 'top1'=상위 1개, 'weighted_avg'=score 가중 평균
 
         Returns:
             상위 K개 결과 리스트.
+            aggregate='weighted_avg'이면 첫 항목의 fault_A/B가 가중 평균값.
         """
-        # feature 예측들을 쿼리로 결합
-        query = f"{object_pred} {place_pred} {' '.join(feature_preds)}"
-        return self.search(
+        # 쿼리 구성
+        query_parts = [object_pred, place_pred] + feature_preds
+
+        # feature 키워드 보강
+        if enrich_query:
+            for feat in feature_preds:
+                keywords = self.feature_keywords.get(feat, [])
+                query_parts.extend(keywords[:10])  # 상위 10개까지만
+
+        query = " ".join(query_parts)
+        results = self.search(
             query=query,
             top_k=top_k,
             object_type=object_pred,
             place=place_pred,
         )
+
+        # 가중 평균 집계
+        if aggregate == "weighted_avg" and len(results) > 1:
+            scores = np.array([r["score"] for r in results])
+            # score가 모두 0이면 균등 가중
+            if scores.sum() > 0:
+                weights = scores / scores.sum()
+            else:
+                weights = np.ones(len(results)) / len(results)
+            avg_a = float(np.sum(weights * [r["fault_A"] for r in results]))
+            avg_b = float(np.sum(weights * [r["fault_B"] for r in results]))
+            # 첫 항목에 가중 평균 결과 반영
+            results[0] = results[0].copy()
+            results[0]["fault_A"] = avg_a
+            results[0]["fault_B"] = avg_b
+            results[0]["aggregate"] = "weighted_avg"
+
+        return results

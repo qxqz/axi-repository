@@ -133,12 +133,16 @@ def evaluate_e2e(
     top_k_rag: int = 5,
     max_samples: int = 0,
     ablation: str = "none",
+    enrich_query: bool = False,
+    aggregate: str = "top1",
 ) -> None:
     """E2E 평가 실행.
 
     Args:
         ablation: 'none'=전체 예측, 'gt_s1'=GT object/place+예측 feature,
                   'gt_feat'=예측 object/place+GT feature, 'full_gt'=전체 GT(Oracle)
+        enrich_query: feature별 KB parsed 키워드로 쿼리 보강
+        aggregate: 'top1'=상위 1개, 'weighted_avg'=score 가중 평균
     """
     from src.data.dataset_loader import load_dataset
     from src.rag.retriever import HybridRetriever
@@ -174,7 +178,7 @@ def evaluate_e2e(
     place_to_id = {v: int(k) for k, v in mapping["place"].items()}
     id_to_feature = {int(k): v for k, v in mapping["feature"].items()}
 
-    logger.info(f"=== Ablation 모드: {ablation} ===")
+    logger.info(f"=== Ablation 모드: {ablation} | enrich={enrich_query} | aggregate={aggregate} ===")
     start_time = time.time()
 
     for i, sample in enumerate(samples):
@@ -242,6 +246,8 @@ def evaluate_e2e(
             place_pred=rag_place,
             feature_preds=rag_features,
             top_k=top_k_rag,
+            enrich_query=enrich_query,
+            aggregate=aggregate,
         )
 
         if results:
@@ -293,6 +299,7 @@ def evaluate_e2e(
 
     print(f"\n{'='*60}")
     print(f"RAG E2E 평가 결과 (split={split})")
+    print(f"  ablation={ablation} enrich={enrich_query} aggregate={aggregate}")
     print(f"{'='*60}")
     print(f"  총 샘플: {len(samples)} | 성공: {total} | 실패: {failed}")
     print(f"  Stage1 Object Acc: {object_correct}/{total} = {object_correct/total*100:.1f}%")
@@ -333,6 +340,15 @@ def parse_args() -> argparse.Namespace:
         choices=["none", "gt_s1", "gt_feat", "full_gt"],
         help="none=전체예측, gt_s1=GT obj/place, gt_feat=GT feature, full_gt=Oracle",
     )
+    parser.add_argument(
+        "--enrich_query", action="store_true",
+        help="feature별 KB parsed 키워드로 쿼리 보강",
+    )
+    parser.add_argument(
+        "--aggregate", type=str, default="top1",
+        choices=["top1", "weighted_avg"],
+        help="top1=상위 1개, weighted_avg=score 가중 평균",
+    )
     return parser.parse_args()
 
 
@@ -347,4 +363,6 @@ if __name__ == "__main__":
         top_k_rag=args.top_k_rag,
         max_samples=args.max_samples,
         ablation=args.ablation,
+        enrich_query=args.enrich_query,
+        aggregate=args.aggregate,
     )
