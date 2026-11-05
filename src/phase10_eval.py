@@ -238,7 +238,7 @@ def main():
         leaf_to_negligence=h_index["leaf_to_negligence"],
         traj_seq_dim=traj_seq_dim,
     ).to(device)
-    model.load_state_dict(ckpt["model_state"])
+    model.load_state_dict(ckpt["model_state"], strict=False)
     logger.info(f"  체크포인트 로드 완료 (저장 epoch: {ckpt.get('epoch', '?')})")
 
     # 평가
