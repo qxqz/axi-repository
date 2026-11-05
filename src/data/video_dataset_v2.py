@@ -33,6 +33,7 @@ def filter_valid_samples_v2(
     samples,
     hierarchy_index: Dict,
     object_id: Optional[int] = None,
+    pov: Optional[int] = None,
 ) -> List[Dict]:
     """Phase 7용 유효 샘플 필터링.
 
@@ -51,6 +52,7 @@ def filter_valid_samples_v2(
         hierarchy_index: build_hierarchy_index() 반환값.
         object_id: None이면 전체, 정수 지정 시 해당 object만 필터링
                    (0=차대차, 1=차대보행자, 2=차대이륜차, 3=차대자전거).
+        pov: 시점 필터. None이면 기본값(_VALID_POV=1), 정수 지정 시 해당 pov만.
 
     Returns:
         각 요소:
@@ -68,6 +70,8 @@ def filter_valid_samples_v2(
     raw_gid_to_group_id = hierarchy_index["raw_gid_to_group_id"]
     leaf_to_negligence = hierarchy_index["leaf_to_negligence"]
 
+    target_pov = pov if pov is not None else _VALID_POV
+
     valid = []
     skip_filter = skip_group = skip_label = 0
 
@@ -84,12 +88,14 @@ def filter_valid_samples_v2(
                 skip_filter += 1
                 continue
 
-        # filming_way / pov 필터
-        if video_info.get("filming_way") != _VALID_FILMING_WAY:
+        # filming_way 필터: pov=3이면 cc도 허용
+        filming_way = video_info.get("filming_way")
+        if target_pov == 1 and filming_way != _VALID_FILMING_WAY:
             skip_filter += 1
             continue
+        # pov 필터
         try:
-            if int(video_info.get("video_point_of_view", 0)) != _VALID_POV:
+            if int(video_info.get("video_point_of_view", 0)) != target_pov:
                 skip_filter += 1
                 continue
         except (ValueError, TypeError):
@@ -97,10 +103,14 @@ def filter_valid_samples_v2(
             continue
 
         # isObjectA/B 존재 확인 (촬영자 시점 결정)
-        ego_is_a = _determine_ego(sample)
-        if ego_is_a is None:
-            skip_filter += 1
-            continue
+        # 3인칭에서는 A/B 모두 존재하므로 A를 ego로 고정
+        if target_pov == 3:
+            ego_is_a = True
+        else:
+            ego_is_a = _determine_ego(sample)
+            if ego_is_a is None:
+                skip_filter += 1
+                continue
 
         # GT object_id, place_id → group_id
         try:

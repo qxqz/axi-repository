@@ -18,26 +18,41 @@
 
 ## 3. Job 기록
 
-### Job ??? (2026-11-04)
+### Job 153033 (2026-11-04)
+- **스크립트**: `scripts/phase28_rag_enrich.sh`
+- **노드**: moana-u3
+- **상태**: ❌ 실패 — `_build_feature_keyword_map`에서 `action=None` TypeError
+
+### Job 153041 (2026-11-04)
 - **스크립트**: `scripts/phase28_rag_enrich.sh`
 - **노드**: moana-u3
 - **작업**: 5가지 조합 ablation (baseline / weighted_avg / enrich / both / full_gt+both)
-- **로그**: `logs/???-phase28-rag-enrich.out`
-- **상태**: 대기 중
+- **로그**: `logs/153041-phase28-rag-enrich.out`
+- **변경사항**: `p.get("action", [])` → `(p.get("action") or [])` None 방어
+- **예상 소요**: ~3시간 (5회 × 35분)
+- **상태**: ✅ 완료 (2026-11-04 23:57)
 
 ## 4. 실험 결과 및 성능 (Results)
 
 | 모드 | enrich | aggregate | MAE(avg) | 비고 |
 |------|--------|-----------|----------|------|
-| none | ✗ | top1 | 40.25 | Phase 27 baseline |
-| none | ✗ | weighted_avg | — | |
-| none | ✓ | top1 | — | |
-| none | ✓ | weighted_avg | — | |
-| full_gt | ✓ | weighted_avg | — | 상한선 |
+| baseline | ✗ | top1 | **40.25** | Phase 27 baseline |
+| weighted_avg only | ✗ | weighted_avg | **29.48** | −10.77 |
+| enrich only | ✓ | top1 | **28.30** | −11.95 |
+| enrich + weighted_avg | ✓ | weighted_avg | **28.33** | 둘 합쳐도 거의 동일 |
+| full_gt + both | ✓ | weighted_avg | **27.33** | GT 상한 |
 | Phase 14 | — | — | 19.82 | SlowFast only |
 | Phase 26 Oracle | — | — | 17.07 | KB Leave-One-Out |
 
 ## 5. 결론 및 향후 계획 (Next Step)
-- 가중 평균과 키워드 보강의 효과 정량화
-- full_gt+both가 Oracle(17.07)에 근접하면 → vision 개선으로 포커스 이동
-- 그래도 gap이 크면 → RAG 쿼리 구성 자체를 재설계 필요
+- **가설 검증**: 부분 성공 — baseline 40.25 → best 28.30 (−30% 개선)
+- **핵심 발견**:
+  - weighted_avg와 enrich 각각 ~11pt 개선, 합산 시 추가 효과 미미 (중복 효과)
+  - full_gt(27.33) vs vision(28.30~28.33) gap = ~1pt → **vision은 병목 아님**
+  - Oracle(17.07) vs full_gt+best(27.33) gap = **10.26** → KB 검색 품질 or 집계 방식이 병목
+- **시사점**: enrich/weighted_avg로 얻을 수 있는 개선은 한계. Oracle은 Leave-One-Out이라 자기 자신 제외 유사 케이스 직접 검색 가능하나, E2E는 feature명+키워드로만 검색하므로 근본적 gap 존재
+- **다음 작업 후보**:
+  1. RAG 검색 쿼리에 Stage1 예측 confidence/분포 정보 추가
+  2. KB 엔트리별 fault 값 분산이 큰 feature 분리 처리
+  3. SlowFast(Phase14, MAE=19.82)와 RAG(MAE=28.30) 앙상블
+  4. Phase 14 SlowFast가 여전히 단독 최고 → RAG 접근 재평가 필요

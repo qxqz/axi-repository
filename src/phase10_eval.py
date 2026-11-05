@@ -29,6 +29,7 @@ from src.models.slowfast_classifier import (
     SlowFastHierarchicalClassifier,
     build_hierarchy_index,
 )
+from src.phase25_train import VideoTrajDataset
 from torch.utils.data import DataLoader
 
 logging.basicConfig(
@@ -47,7 +48,7 @@ HIERARCHY_PATH = "configs/hierarchy.json"
 EVAL_OUT = "/data/cyclamen/repos/202609/outputs/phase10_eval_validation.json"
 
 
-def evaluate_full(model, loader, device, hierarchy_index):
+def evaluate_full(model, loader, device, hierarchy_index, use_traj=False):
     """전체 split eval — phase10_train.py의 evaluate()와 동일 로직."""
     model.eval()
     leaf_to_neg = hierarchy_index["leaf_to_negligence"]
@@ -61,13 +62,22 @@ def evaluate_full(model, loader, device, hierarchy_index):
 
     with torch.no_grad():
         for batch in loader:
-            (slow_f, fast_f, grp_ids, feat_ids, a_ids, b_ids, neg_a, neg_b) = batch
+            if use_traj:
+                (slow_f, fast_f, grp_ids, feat_ids, a_ids, b_ids,
+                 neg_a, neg_b, traj_seq) = batch
+            else:
+                (slow_f, fast_f, grp_ids, feat_ids, a_ids, b_ids,
+                 neg_a, neg_b) = batch
+                traj_seq = None
 
             slow_f = slow_f.to(device)
             fast_f = fast_f.to(device)
             grp_ids = grp_ids.to(device)
+            traj_kw = {}
+            if traj_seq is not None:
+                traj_kw["traj_seq"] = traj_seq.to(device)
 
-            out = model(slow_f, fast_f, grp_ids)
+            out = model(slow_f, fast_f, grp_ids, **traj_kw)
 
             logits_feat = out["logits_feature"]
             logits_a = out["logits_a"]
@@ -149,12 +159,17 @@ def main():
     parser.add_argument("--ckpt", required=True)
     parser.add_argument("--split", default="Validation", choices=["Training", "Validation"])
     parser.add_argument("--object_id", type=int, default=0)
+    parser.add_argument("--pov", type=int, default=None,
+                        help="시점 필터: 1=1인칭(기본), 3=3인칭. None이면 기본값(1)")
+    parser.add_argument("--eval_out", type=str, default=None,
+                        help="결과 JSON 저장 경로 (기본: EVAL_OUT)")
     parser.add_argument("--batch_size", type=int, default=2)
     parser.add_argument("--num_workers", type=int, default=2)
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    logger.info(f"Device: {device} | Checkpoint: {args.ckpt} | Split: {args.split}")
+    pov_str = f"pov={args.pov}" if args.pov else "pov=default(1)"
+    logger.info(f"Device: {device} | Checkpoint: {args.ckpt} | Split: {args.split} | {pov_str}")
 
     # 매핑/계층 로드
     with open(MAPPING_PATH, encoding="utf-8") as f:
@@ -170,21 +185,36 @@ def main():
     # 데이터셋
     logger.info(f"[데이터] {args.split} split 로드 중...")
     samples = load_dataset(DATASET_ROOT, split=args.split, cache=True)
-    items = filter_valid_samples_v2(samples, h_index, object_id=args.object_id)
+    items = filter_valid_samples_v2(samples, h_index, object_id=args.object_id,
+                                    pov=args.pov)
     logger.info(f"  유효 샘플: {len(items)}")
 
     ckpt = torch.load(args.ckpt, map_location=device, weights_only=True)
     cfg = ckpt.get("config", {})
+    traj_seq_dim = cfg.get("traj_seq_dim", 0)
 
-    ds = VideoHierarchicalDataset(
-        items,
-        t_slow=cfg.get("t_slow", 8),
-        t_fast=cfg.get("t_fast", 32),
-        slow_size=cfg.get("slow_size", 224),
-        fast_size=cfg.get("fast_size", 96),
-        late_bias=0.7,
-        augment=False,
-    )
+    # Phase 25 trajectory encoder 사용 시 VideoTrajDataset
+    use_traj = traj_seq_dim > 0
+    if use_traj:
+        ds = VideoTrajDataset(
+            items,
+            t_slow=cfg.get("t_slow", 8),
+            t_fast=cfg.get("t_fast", 32),
+            slow_size=cfg.get("slow_size", 224),
+            fast_size=cfg.get("fast_size", 96),
+            late_bias=0.7,
+            augment=False,
+        )
+    else:
+        ds = VideoHierarchicalDataset(
+            items,
+            t_slow=cfg.get("t_slow", 8),
+            t_fast=cfg.get("t_fast", 32),
+            slow_size=cfg.get("slow_size", 224),
+            fast_size=cfg.get("fast_size", 96),
+            late_bias=0.7,
+            augment=False,
+        )
     loader = DataLoader(
         ds,
         batch_size=args.batch_size,
@@ -193,7 +223,7 @@ def main():
         pin_memory=True,
     )
 
-    # 모델 로드
+    # 모델 로드 (Phase 25 trajectory encoder 지원)
     model = SlowFastHierarchicalClassifier(
         num_groups=h_index["num_groups"],
         num_features=h_index["num_features"],
@@ -206,20 +236,22 @@ def main():
         feature_embed_dim=cfg.get("feature_embed_dim", 64),
         dropout=cfg.get("dropout", 0.3),
         leaf_to_negligence=h_index["leaf_to_negligence"],
+        traj_seq_dim=traj_seq_dim,
     ).to(device)
     model.load_state_dict(ckpt["model_state"])
     logger.info(f"  체크포인트 로드 완료 (저장 epoch: {ckpt.get('epoch', '?')})")
 
     # 평가
     logger.info("[평가 시작]")
-    metrics = evaluate_full(model, loader, device, h_index)
+    metrics = evaluate_full(model, loader, device, h_index, use_traj=use_traj)
     metrics["ckpt_epoch"] = ckpt.get("epoch", -1)
     metrics["split"] = args.split
+    metrics["pov"] = args.pov
     metrics["phase8_neg_coverage_10"] = 0.742
     metrics["phase8_feat_top3"] = 0.75
 
     print("\n" + "=" * 70)
-    print(f"=== Phase 10 Eval ({args.split}) — Epoch {metrics['ckpt_epoch']} ===")
+    print(f"=== Phase 10 Eval ({args.split}, {pov_str}) — Epoch {metrics['ckpt_epoch']} ===")
     print(f"  MAE:                  {metrics['mae']:.4f}  (random=27.0)")
     print(f"  Feature Acc (top-1):  {metrics['feature_acc']:.4f}")
     print(f"  Feature Top-3 Recall: {metrics['feat_top3_recall']:.4f}  (Phase 8 ~0.75)")
@@ -230,9 +262,10 @@ def main():
     print(f"  샘플 수:              {metrics['n_samples']}")
     print("=" * 70)
 
-    with open(EVAL_OUT, "w", encoding="utf-8") as f:
+    out_path = args.eval_out or EVAL_OUT
+    with open(out_path, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2, ensure_ascii=False)
-    logger.info(f"✓ 결과 저장: {EVAL_OUT}")
+    logger.info(f"✓ 결과 저장: {out_path}")
 
 
 if __name__ == "__main__":
