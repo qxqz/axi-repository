@@ -1,9 +1,9 @@
 #!/usr/bin/bash
 
 #SBATCH -J mapping-analysis
-#SBATCH --gres=gpu:0
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=4
-#SBATCH --mem-per-gpu=16G
+#SBATCH --mem-per-gpu=29G
 #SBATCH -p batch_ugrad_advisor_x
 #SBATCH -w moana-u3
 #SBATCH -t 0-1
