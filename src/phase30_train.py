@@ -60,8 +60,8 @@ CONFIG = {
     "eval_json": "/data/cyclamen/repos/202609/outputs/phase30_car_eval.json",
     "history_json": "/data/cyclamen/repos/202609/outputs/phase30_car_history.json",
     "object_id": 0,
-    # Phase 14 best checkpoint에서 warm-start
-    "resume_ckpt": "/data/cyclamen/repos/202609/outputs/checkpoints/phase14_car/best_mae.pt",
+    # scratch 학습 (warm-start 비활성화)
+    "resume_ckpt": None,
     # 모델
     "t_slow": 8,
     "t_fast": 32,
