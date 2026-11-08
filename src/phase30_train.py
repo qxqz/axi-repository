@@ -610,43 +610,19 @@ def main() -> None:
         traj_seq_dim=cfg["traj_seq_dim"],
     ).to(device)
 
-    # Warm-start (Phase 14 checkpoint)
+    # Resume checkpoint (full restore: model + optimizer + scheduler + epoch)
     resume_path = cfg.get("resume_ckpt")
+    _resume_ckpt = None  # optimizer/scheduler 복원용으로 아래에서 사용
+    start_epoch = 1
     if resume_path and Path(resume_path).exists():
-        logger.info(f"  warm-start: {resume_path}")
-        ckpt = torch.load(resume_path, map_location=device, weights_only=True)
-        ckpt_state = ckpt["model_state"]
-        model_state = model.state_dict()
-
-        loaded, skipped = 0, 0
-        for key in ckpt_state:
-            if key not in model_state:
-                skipped += 1
-                continue
-            if ckpt_state[key].shape != model_state[key].shape:
-                ckpt_shape = ckpt_state[key].shape
-                model_shape = model_state[key].shape
-                if len(ckpt_shape) == 2 and len(model_shape) == 2:
-                    min_out = min(ckpt_shape[0], model_shape[0])
-                    min_in = min(ckpt_shape[1], model_shape[1])
-                    model_state[key][:min_out, :min_in] = ckpt_state[key][:min_out, :min_in]
-                    logger.info(f"  부분 복사: {key} {ckpt_shape} → {model_shape}")
-                else:
-                    logger.warning(f"  shape 불일치 skip: {key} {ckpt_shape} vs {model_shape}")
-                    skipped += 1
-                    continue
-                loaded += 1
-            else:
-                model_state[key] = ckpt_state[key]
-                loaded += 1
-
-        model.load_state_dict(model_state)
-        logger.info(
-            f"  ✓ warm-start 완료: {loaded}개 로드, {skipped}개 skip "
-            f"(saved epoch={ckpt.get('epoch', '?')})"
-        )
+        logger.info(f"  resume: {resume_path}")
+        _resume_ckpt = torch.load(resume_path, map_location=device, weights_only=True)
+        model.load_state_dict(_resume_ckpt["model_state"])
+        start_epoch = _resume_ckpt.get("epoch", 0) + 1
+        logger.info(f"  ✓ 모델 복원 완료, epoch {start_epoch}부터 재개")
     else:
-        logger.warning(f"  체크포인트 없음: {resume_path} — cold start")
+        if resume_path:
+            logger.warning(f"  체크포인트 없음: {resume_path} — cold start")
 
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -684,6 +660,19 @@ def main() -> None:
         factor=cfg["scheduler_factor"],
         min_lr=cfg["scheduler_min_lr"],
     )
+
+    # Resume: optimizer/scheduler 상태 복원
+    if _resume_ckpt is not None:
+        if "optimizer_state" in _resume_ckpt:
+            optimizer.load_state_dict(_resume_ckpt["optimizer_state"])
+            logger.info("  ✓ optimizer 상태 복원")
+        if "scheduler_state" in _resume_ckpt:
+            scheduler.load_state_dict(_resume_ckpt["scheduler_state"])
+            logger.info("  ✓ scheduler 상태 복원")
+        # best metrics 복원
+        if "val_metrics" in _resume_ckpt:
+            vm = _resume_ckpt["val_metrics"]
+            logger.info(f"  ✓ 이전 val_metrics: {vm}")
 
     # 학습 루프
     logger.info("[Step 7] 학습 시작")
@@ -727,7 +716,7 @@ def main() -> None:
         }, str(path))
         logger.info(f"  ✓ [{tag}] best 저장 → {filename} ({metric_val:.4f})")
 
-    for epoch in range(1, cfg["epochs"] + 1):
+    for epoch in range(start_epoch, cfg["epochs"] + 1):
         update_backbone_lr(epoch)
         backbone_lr = optimizer.param_groups[0]["lr"]
         head_lr = optimizer.param_groups[1]["lr"]

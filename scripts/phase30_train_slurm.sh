@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 
-#SBATCH -J phase30-train
+#SBATCH -J phase30-resume
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-gpu=8
 #SBATCH --mem-per-gpu=29G
@@ -40,8 +40,19 @@ echo "Trajectory 캐시: $(ls -lh ${TRAJ_CACHE})"
 # ============================================================
 # Phase 30 학습
 # ============================================================
-python -u src/phase30_train.py \
-    --traj_cache "${TRAJ_CACHE}"
+CKPT_DIR="${REPO_ROOT}/outputs/checkpoints/phase30_car"
+RESUME_CKPT="${CKPT_DIR}/best_mae.pt"
+
+if [ -f "${RESUME_CKPT}" ]; then
+    echo "Resume from: ${RESUME_CKPT}"
+    python -u src/phase30_train.py \
+        --traj_cache "${TRAJ_CACHE}" \
+        --resume "${RESUME_CKPT}"
+else
+    echo "No checkpoint found, starting from scratch"
+    python -u src/phase30_train.py \
+        --traj_cache "${TRAJ_CACHE}"
+fi
 
 EXIT_CODE=$?
 
