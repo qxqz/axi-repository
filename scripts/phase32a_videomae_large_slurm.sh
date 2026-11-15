@@ -28,7 +28,7 @@ mkdir -p "${REPO_ROOT}/outputs"
 export HF_HOME="${LOCAL_ROOT}/hf_cache"
 export TRANSFORMERS_CACHE="${LOCAL_ROOT}/hf_cache"
 
-cd "${REPO_ROOT}"
+cd "${REPO_ROOT}/working_dir"
 
 python -u src/phase17_train.py \
     --exp_name phase32a \
