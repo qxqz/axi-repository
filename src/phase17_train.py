@@ -55,6 +55,11 @@ from src.models.focal_loss import FocalLoss
 from src.models.ordinal_loss import MaskedOrdinalLoss
 from src.models.slowfast_classifier import build_hierarchy_index
 from src.models.videomae_classifier import VideoMAEHierarchicalClassifier
+from src.models.flexible_backbone_classifier import (
+    FlexibleBackboneClassifier,
+    _BACKBONE_DIM,
+    _BACKBONE_NUM_FRAMES,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -680,6 +685,9 @@ def main() -> None:
                         help="동일 Phase 이어서 학습 (optimizer/scheduler/epoch 복원)")
     parser.add_argument("--exp_name", type=str, default="phase17",
                         help="실험명 (checkpoint_dir 경로 결정)")
+    parser.add_argument("--backbone", type=str, default=None,
+                        choices=["videomae-large", "xclip-base"],
+                        help="frozen backbone 모드 (Phase 32)")
     args = parser.parse_args()
 
     set_seed(CONFIG["seed"])
@@ -698,6 +706,19 @@ def main() -> None:
 
     if args.resume:
         cfg["resume_ckpt"] = args.resume
+
+    # --backbone: frozen backbone 모드 (Phase 32)
+    if args.backbone:
+        cfg["backbone_name"] = args.backbone
+        cfg["num_frames"] = _BACKBONE_NUM_FRAMES[args.backbone]
+        cfg["freeze_epochs"] = 0
+        cfg["backbone_warmup_epochs"] = 0
+        cfg["lr_backbone"] = 0.0
+        cfg["lr_head"] = 1e-3  # backbone frozen이므로 head LR 높임
+        logger.info(
+            f"[Frozen Backbone] {args.backbone} | "
+            f"num_frames={cfg['num_frames']} | lr_head={cfg['lr_head']:.1e}"
+        )
 
     w_reg = cfg["loss_w_regression"] if cfg["use_regression_head"] else 0.0
 
@@ -833,23 +854,42 @@ def main() -> None:
     ).to(device)
 
     # ── 모델 초기화 ────────────────────────────────────────────────────
-    logger.info("[Step 6] 모델 초기화 (VideoMAEHierarchicalClassifier)")
-    model = VideoMAEHierarchicalClassifier(
-        num_groups=h_index["num_groups"],
-        num_features=h_index["num_features"],
-        num_a_progress=h_index["num_a_progress"],
-        num_b_progress=h_index["num_b_progress"],
-        feature_to_a=h_index["feature_to_a"],
-        feature_to_b=h_index["feature_to_b"],
-        group_to_features=h_index["group_to_features"],
-        group_embed_dim=cfg["group_embed_dim"],
-        feature_embed_dim=cfg["feature_embed_dim"],
-        dropout=cfg["dropout"],
-        leaf_to_negligence=h_index["leaf_to_negligence"],
-        use_regression_head=cfg["use_regression_head"],
-        spatial_feat_dim=cfg["spatial_feat_dim"],
-        videomae_model_name=cfg["videomae_model_name"],
-    ).to(device)
+    if cfg.get("backbone_name"):
+        backbone_name = cfg["backbone_name"]
+        logger.info(f"[Step 6] 모델 초기화 (FlexibleBackboneClassifier: {backbone_name})")
+        model = FlexibleBackboneClassifier(
+            num_groups=h_index["num_groups"],
+            num_features=h_index["num_features"],
+            num_a_progress=h_index["num_a_progress"],
+            num_b_progress=h_index["num_b_progress"],
+            feature_to_a=h_index["feature_to_a"],
+            feature_to_b=h_index["feature_to_b"],
+            group_to_features=h_index["group_to_features"],
+            backbone_name=backbone_name,
+            group_embed_dim=cfg["group_embed_dim"],
+            feature_embed_dim=cfg["feature_embed_dim"],
+            dropout=cfg["dropout"],
+            leaf_to_negligence=h_index["leaf_to_negligence"],
+            spatial_feat_dim=cfg["spatial_feat_dim"],
+        ).to(device)
+    else:
+        logger.info("[Step 6] 모델 초기화 (VideoMAEHierarchicalClassifier)")
+        model = VideoMAEHierarchicalClassifier(
+            num_groups=h_index["num_groups"],
+            num_features=h_index["num_features"],
+            num_a_progress=h_index["num_a_progress"],
+            num_b_progress=h_index["num_b_progress"],
+            feature_to_a=h_index["feature_to_a"],
+            feature_to_b=h_index["feature_to_b"],
+            group_to_features=h_index["group_to_features"],
+            group_embed_dim=cfg["group_embed_dim"],
+            feature_embed_dim=cfg["feature_embed_dim"],
+            dropout=cfg["dropout"],
+            leaf_to_negligence=h_index["leaf_to_negligence"],
+            use_regression_head=cfg["use_regression_head"],
+            spatial_feat_dim=cfg["spatial_feat_dim"],
+            videomae_model_name=cfg["videomae_model_name"],
+        ).to(device)
 
     resume_path = cfg.get("resume_ckpt")
     _resume_ckpt_data: Optional[dict] = None
@@ -906,11 +946,19 @@ def main() -> None:
             head_params += list(model.spatial_proj.parameters())
         if cfg["use_regression_head"] and model.head_reg is not None:
             head_params += list(model.head_reg.parameters())
-        backbone_params = list(model.backbone.parameters())
-        param_groups = [
-            {"params": backbone_params, "lr": 0.0},   # 초기 동결
-            {"params": head_params, "lr": cfg["lr_head"]},
-        ]
+
+        if cfg.get("backbone_name"):
+            # Frozen backbone: head만 학습
+            param_groups = [
+                {"params": [], "lr": 0.0},  # backbone placeholder (호환성)
+                {"params": head_params, "lr": cfg["lr_head"]},
+            ]
+        else:
+            backbone_params = list(model.backbone.parameters())
+            param_groups = [
+                {"params": backbone_params, "lr": 0.0},   # 초기 동결
+                {"params": head_params, "lr": cfg["lr_head"]},
+            ]
         return torch.optim.Adam(param_groups, weight_decay=cfg["weight_decay"])
 
     def update_backbone_lr(optimizer: torch.optim.Adam, epoch: int) -> None:
