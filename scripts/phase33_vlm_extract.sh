@@ -28,7 +28,7 @@ mkdir -p "${LOCAL_ROOT}/phase33"
 mkdir -p "${REPO_ROOT}/logs"
 mkdir -p "${REPO_ROOT}/outputs/phase33"
 
-cd "${REPO_ROOT}"
+cd "${REPO_ROOT}/working_dir"
 
 # HuggingFace 캐시를 로컬 디스크로 (다운로드 속도 최적화)
 export HF_HOME="${LOCAL_ROOT}/hf_cache"
