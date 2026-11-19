@@ -24,9 +24,9 @@ LOCAL_ROOT=/local_datasets/$USER/202609
 DATASET_ROOT=/data/cyclamen/repos/blackbox-analysis/data/095.교통사고_영상_데이터/01.데이터
 
 # 디렉토리 준비
-mkdir -p "${LOCAL_ROOT}/phase33_v2"
+mkdir -p "${LOCAL_ROOT}/phase33_v3"
 mkdir -p "${REPO_ROOT}/logs"
-mkdir -p "${REPO_ROOT}/outputs/phase33_v2"
+mkdir -p "${REPO_ROOT}/outputs/phase33_v3"
 
 cd "${REPO_ROOT}/working_dir"
 
@@ -38,7 +38,7 @@ mkdir -p "${HF_HOME}"
 python -u src/phase33_vlm_extract.py \
     --config configs/base.yaml \
     --split Training \
-    --output-dir "${LOCAL_ROOT}/phase33_v2_v2" \
+    --output-dir "${LOCAL_ROOT}/phase33_v3_v2" \
     --max-samples 100 \
     --num-frames 8
 
@@ -47,15 +47,15 @@ EXIT_CODE=$?
 # 결과 백업
 if [ ${EXIT_CODE} -eq 0 ]; then
     echo "Backing up results..."
-    if [ -d "${LOCAL_ROOT}/phase33_v2" ]; then
-        cp -r "${LOCAL_ROOT}/phase33_v2/"* "${REPO_ROOT}/outputs/phase33_v2/"
+    if [ -d "${LOCAL_ROOT}/phase33_v3" ]; then
+        cp -r "${LOCAL_ROOT}/phase33_v3/"* "${REPO_ROOT}/outputs/phase33_v3/"
         echo "Backup completed"
     fi
 else
     echo "Job failed with exit code: ${EXIT_CODE}"
     # 실패해도 부분 결과 백업
-    if [ -f "${LOCAL_ROOT}/phase33_v2/descriptions_training.jsonl" ]; then
-        cp "${LOCAL_ROOT}/phase33_v2/descriptions_training.jsonl" "${REPO_ROOT}/outputs/phase33_v2/"
+    if [ -f "${LOCAL_ROOT}/phase33_v3/descriptions_training.jsonl" ]; then
+        cp "${LOCAL_ROOT}/phase33_v3/descriptions_training.jsonl" "${REPO_ROOT}/outputs/phase33_v3/"
         echo "Partial backup completed"
     fi
 fi
