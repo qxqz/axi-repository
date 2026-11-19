@@ -34,13 +34,13 @@ cd "${REPO_ROOT}/working_dir"
 export HF_HOME="${LOCAL_ROOT}/hf_cache"
 mkdir -p "${HF_HOME}"
 
-# 소규모 테스트 (100샘플) — v2 프롬프트 품질 비교
+# 전체 Training 셋 추출
 python -u src/phase33_vlm_extract.py \
     --config configs/base.yaml \
     --split Training \
-    --output-dir "${LOCAL_ROOT}/phase33_v3_v2" \
-    --max-samples 100 \
-    --num-frames 8
+    --output-dir "${LOCAL_ROOT}/phase33_v3" \
+    --num-frames 8 \
+    --resume
 
 EXIT_CODE=$?
 
