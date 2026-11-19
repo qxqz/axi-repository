@@ -41,26 +41,120 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 사고 상황 추출용 프롬프트
-SYSTEM_PROMPT = """You are a traffic accident analysis expert. Analyze the dashcam video frames and extract structured information about the accident.
+# 사고 상황 추출용 프롬프트 (v2 — 품질 개선)
+# 개선점: 한국어 강제, 차량 수 제한, 프롬프트 누출 방지, few-shot 예시
+SYSTEM_PROMPT = """당신은 블랙박스 영상 사고 분석 전문가입니다.
+반드시 한국어로만 응답하세요. 중국어(汉字)를 절대 사용하지 마세요.
+You MUST respond ONLY in Korean. Never output Chinese characters.
 
-You MUST respond in the following JSON format ONLY (no other text):
+규칙:
+1. 영상에 실제로 보이는 것만 서술하세요. 추측하지 마세요.
+2. 관련 차량은 보통 2~3대입니다. 보이지 않는 차량을 만들어내지 마세요.
+3. JSON만 출력하세요. 다른 설명이나 지시문 반복 없이 JSON 블록 하나만 출력하세요.
+4. 각 필드는 1~3문장으로 간결하게 작성하세요. 같은 내용을 반복하지 마세요."""
+
+USER_PROMPT = """블랙박스 영상 프레임을 보고 아래 JSON 형식으로 사고 정보를 추출하세요.
+
+출력 형식:
+```json
 {
-  "scene_background": "도로 유형, 날씨, 시간대, 차선 수, 신호등 유무 등 장면 배경 설명",
-  "participants": "관련 차량/보행자의 종류, 위치, 진행 방향 설명",
-  "action_sequence": "사고 발생 전후의 행동 시퀀스를 시간순으로 설명 (어떤 차가 어떤 행동을 했는지)",
-  "fault_clues": "과실 판단의 단서가 되는 요소들 (신호위반, 차선변경, 안전거리 미확보, 과속 등)",
-  "accident_type": "사고 유형 (추돌, 측면충돌, 역주행, 보행자 사고 등)",
+  "scene_background": "도로 유형, 날씨, 시간대, 차선 수, 신호등 유무",
+  "participants": "관련 차량/보행자의 종류와 위치 (최대 3대)",
+  "action_sequence": "시간순 행동: 1단계→2단계→3단계 (3~5단계)",
+  "fault_clues": "영상에서 관찰된 구체적 과실 단서",
+  "accident_type": "사고 유형",
   "severity": "low / medium / high"
 }
+```
 
-Important:
-- Describe what you actually see in the frames, not what you assume.
-- Focus on vehicle movements, positions, and traffic violations.
-- Write descriptions in Korean.
-"""
+예시 (참고용):
+```json
+{
+  "scene_background": "편도 2차선 도심 도로, 맑은 낮, 신호등 있는 교차로",
+  "participants": "A차(자차, 직진 중 승용차), B차(좌측에서 좌회전하는 SUV)",
+  "action_sequence": "1. A차가 녹색 신호에 직진 2. B차가 맞은편에서 비보호 좌회전 시도 3. A차 전방에서 B차와 측면 충돌",
+  "fault_clues": "B차의 비보호 좌회전 시 직진 차량 우선권 미양보",
+  "accident_type": "교차로 측면충돌",
+  "severity": "medium"
+}
+```
 
-USER_PROMPT = "다음은 블랙박스 영상에서 추출한 프레임들입니다. 이 사고 영상을 분석하여 구조화된 사고 정보를 JSON으로 추출해주세요."
+JSON만 출력하세요:"""
+
+
+def postprocess_description(desc: Dict) -> Dict:
+    """VLM 출력 후처리: 중국어 제거, 반복 감지, 프롬프트 누출 제거.
+
+    Args:
+        desc: VLM이 생성한 description dict.
+
+    Returns:
+        정제된 dict. 심각한 품질 이슈 시 'quality_flags' 키 추가.
+    """
+    import re
+
+    if desc is None or desc.get("parse_error"):
+        return desc
+
+    flags = []
+
+    # 프롬프트 누출 패턴 (지시문이 응답에 포함된 경우)
+    leak_patterns = [
+        "시간순으로 설명",
+        "어떤 차가 어떤 행동",
+        "과실 판단의 단서가 되는",
+        "JSON 형식으로",
+        "블랙박스 영상 프레임을 보고",
+    ]
+
+    for key, value in desc.items():
+        if not isinstance(value, str):
+            continue
+
+        original = value
+
+        # 1. 중국어 문자 제거 (한자 범위 U+4E00-U+9FFF)
+        cleaned = re.sub(r"[\u4e00-\u9fff]+", "", value)
+        if cleaned != value:
+            flags.append(f"chinese_removed:{key}")
+            value = cleaned
+
+        # 2. 프롬프트 누출 제거
+        for pattern in leak_patterns:
+            if pattern in value:
+                # 해당 문장 전체 제거
+                sentences = re.split(r"[.。]", value)
+                sentences = [s for s in sentences if pattern not in s]
+                value = ". ".join(s.strip() for s in sentences if s.strip())
+                flags.append(f"prompt_leak:{key}")
+                break
+
+        # 3. 반복 문장 감지 및 제거
+        sentences = [s.strip() for s in re.split(r"[.。\n]", value) if s.strip()]
+        if len(sentences) >= 3:
+            from collections import Counter
+            counts = Counter(sentences)
+            repeated = [s for s, c in counts.items() if c >= 3]
+            if repeated:
+                # 중복 문장은 1번만 남기기
+                seen = set()
+                deduped = []
+                for s in sentences:
+                    if s in repeated:
+                        if s not in seen:
+                            deduped.append(s)
+                            seen.add(s)
+                    else:
+                        deduped.append(s)
+                value = ". ".join(deduped)
+                flags.append(f"repetition:{key}")
+
+        desc[key] = value.strip()
+
+    if flags:
+        desc["quality_flags"] = flags
+
+    return desc
 
 
 def extract_frames(
@@ -227,7 +321,11 @@ def extract_description(
         output_ids = model.generate(
             **inputs,
             max_new_tokens=max_new_tokens,
-            do_sample=False,
+            do_sample=True,
+            temperature=0.7,
+            top_p=0.8,
+            top_k=30,
+            repetition_penalty=1.1,
         )
 
     # 입력 부분 제거하고 생성된 부분만 디코딩
@@ -324,9 +422,10 @@ def main() -> None:
                 fail_count += 1
                 continue
 
-            # VLM 추출
+            # VLM 추출 + 후처리
             try:
                 description = extract_description(model, processor, frames)
+                description = postprocess_description(description)
             except Exception as e:
                 logger.error(f"[{i+1}] {sample.video_name} 추출 실패: {e}")
                 fail_count += 1
