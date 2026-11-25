@@ -250,17 +250,17 @@ def build_messages(frames: List[np.ndarray]) -> tuple:
 
     images = [Image.fromarray(f) for f in frames]
 
-    # 각 프레임을 개별 image 토큰으로
+    # 각 프레임을 PIL Image로 직접 messages에 포함
     content = []
-    for _ in frames:
-        content.append({"type": "image"})
+    for img in images:
+        content.append({"type": "image", "image": img})
     content.append({"type": "text", "text": USER_PROMPT})
 
     messages = [
         {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
         {"role": "user", "content": content},
     ]
-    return messages, images
+    return messages
 
 
 def extract_description(
@@ -280,7 +280,7 @@ def extract_description(
     Returns:
         파싱된 JSON dict 또는 실패 시 None.
     """
-    messages, images = build_messages(frames)
+    messages = build_messages(frames)
 
     # InternVL3-hf: apply_chat_template으로 토큰화까지 한번에
     inputs = processor.apply_chat_template(
@@ -290,7 +290,6 @@ def extract_description(
         tokenize=True,
         return_dict=True,
         return_tensors="pt",
-        images=images,
     )
     inputs = {k: v.to(model.device) if hasattr(v, "to") else v
               for k, v in inputs.items()}
