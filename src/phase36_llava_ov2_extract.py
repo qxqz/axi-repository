@@ -291,7 +291,9 @@ def extract_description(
         return_dict=True,
         return_tensors="pt",
     )
-    inputs = {k: v.to(model.device) if hasattr(v, "to") else v
+    inputs = {k: v.to(device=model.device, dtype=torch.float16)
+              if hasattr(v, "to") and v.is_floating_point()
+              else v.to(model.device) if hasattr(v, "to") else v
               for k, v in inputs.items()}
 
     with torch.no_grad():
