@@ -1,7 +1,7 @@
-"""Phase 36: LLaVA-OneVision-2-8B로 사고 영상 → 구조화 텍스트 추출.
+"""Phase 36: InternVL3-8B-hf로 사고 영상 → 구조화 텍스트 추출.
 
-Phase 33(Qwen2.5-VL-7B) 대비 비전 품질 개선을 위해 LLaVA-OV2-8B로 교체.
-Codec-stream tokenization + 3D RoPE로 비디오 시간 추론 능력이 뛰어남.
+Phase 33(Qwen2.5-VL-7B) 대비 비전 품질 개선을 위해 InternVL3-8B로 교체.
+InternViT-300M 고품질 비전 인코더 + transformers 네이티브 지원.
 
 사용법:
     python phase36_llava_ov2_extract.py \
@@ -146,11 +146,9 @@ def postprocess_description(desc: Dict) -> Dict:
 def extract_frames(
     video_path: str,
     num_frames: int = 8,
-    target_size: tuple = (672, 672),
+    target_size: tuple = (448, 448),
 ) -> Optional[List[np.ndarray]]:
     """비디오에서 균등 간격으로 프레임 추출.
-
-    LLaVA-OV2는 672x672 해상도를 권장.
 
     Args:
         video_path: 비디오 파일 경로.
@@ -193,10 +191,10 @@ def extract_frames(
 
 
 def load_vlm_model(
-    model_name: str = "lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct",
+    model_name: str = "OpenGVLab/InternVL3-8B-hf",
     use_4bit: bool = True,
 ) -> tuple:
-    """LLaVA-OneVision-2 모델 로드 (4bit 양자화).
+    """InternVL3-8B-hf 모델 로드 (4bit 양자화).
 
     Args:
         model_name: HuggingFace 모델 ID.
@@ -210,7 +208,6 @@ def load_vlm_model(
     logger.info(f"모델 로딩: {model_name} (4bit={use_4bit})")
 
     load_kwargs = {
-        "trust_remote_code": True,
         "device_map": "auto",
     }
 
@@ -228,9 +225,7 @@ def load_vlm_model(
     model = AutoModelForImageTextToText.from_pretrained(
         model_name, **load_kwargs
     ).eval()
-    processor = AutoProcessor.from_pretrained(
-        model_name, trust_remote_code=True
-    )
+    processor = AutoProcessor.from_pretrained(model_name)
 
     # GPU 메모리 사용량 로깅
     if torch.cuda.is_available():
@@ -241,7 +236,7 @@ def load_vlm_model(
 
 
 def build_messages(frames: List[np.ndarray]) -> tuple:
-    """LLaVA-OV2 형식의 메시지 구성.
+    """InternVL3 형식의 메시지 구성.
 
     멀티 이미지 입력: 각 프레임을 개별 이미지로 전달.
 
@@ -287,15 +282,15 @@ def extract_description(
     """
     messages, images = build_messages(frames)
 
-    text = processor.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True
-    )
-
-    inputs = processor(
-        text=[text],
-        images=images,
+    # InternVL3-hf: apply_chat_template으로 토큰화까지 한번에
+    inputs = processor.apply_chat_template(
+        [messages],
         padding=True,
+        add_generation_prompt=True,
+        tokenize=True,
+        return_dict=True,
         return_tensors="pt",
+        images=images,
     )
     inputs = {k: v.to(model.device) if hasattr(v, "to") else v
               for k, v in inputs.items()}
@@ -312,7 +307,8 @@ def extract_description(
         )
 
     # 입력 부분 제거하고 생성된 부분만 디코딩
-    generated_ids = output_ids[:, inputs["input_ids"].shape[1]:]
+    input_len = inputs["input_ids"].shape[1]
+    generated_ids = output_ids[:, input_len:]
     response = processor.batch_decode(
         generated_ids, skip_special_tokens=True
     )[0].strip()
@@ -343,7 +339,7 @@ def main() -> None:
                         help="처리할 최대 샘플 수 (0=전체)")
     parser.add_argument("--num-frames", type=int, default=8)
     parser.add_argument("--model-name", type=str,
-                        default="lmms-lab-encoder/LLaVA-OneVision-2-8B-Instruct")
+                        default="OpenGVLab/InternVL3-8B-hf")
     parser.add_argument("--no-4bit", action="store_true",
                         help="4bit 양자화 비활성화")
     parser.add_argument("--resume", action="store_true",
