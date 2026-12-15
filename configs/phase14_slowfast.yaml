@@ -1,0 +1,44 @@
+# Phase 14 재현 config — Stage 1: 전체 backbone + 계층 헤드 학습
+# group_id 기준 fair split, MAE=19.82 (공정 baseline)
+
+seed: 42
+
+dataset:
+  root: ${DATASET_ROOT:-/data/cyclamen/repos/blackbox-analysis/data/095.교통사고_영상_데이터/01.데이터}
+  split: Training
+
+config_refs:
+  mapping: configs/mapping.json
+  hierarchy: configs/hierarchy.json
+
+# 차대차 사고만 (전체 21,845건 중 약 17,645건)
+object_id: 0
+
+model:
+  t_slow: 8
+  t_fast: 32
+  slow_size: 224
+  fast_size: 96
+  group_embed_dim: 32
+  feature_embed_dim: 64
+  dropout: 0.3
+
+training:
+  mode: full              # backbone + 모든 head 학습
+  epochs: 40
+  batch_size: 2
+  grad_accum_steps: 4
+  lr_head: 3e-4
+  lr_backbone: 1e-5
+  weight_decay: 1e-4
+  backbone_warmup_epochs: 3
+  val_ratio: 0.2
+  split_key: group_id     # 공정 split (group 단위 완전 분리)
+  num_workers: 2
+  patience: 10
+  focal_gamma: 2.0
+  focal_alpha_cap: 100
+
+output:
+  checkpoint_dir: /data/cyclamen/repos/202609/outputs/checkpoints/phase14
+  result_dir: /data/cyclamen/repos/202609/outputs/phase14

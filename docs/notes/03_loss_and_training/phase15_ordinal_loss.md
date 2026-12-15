@@ -8,4 +8,4 @@ Gaussian soft-target 기반 OrdinalLoss + 회귀 head 추가. Warm-start 시 MAE
 
 ## 관련 파일
 - `src/models/ordinal_loss.py`
-- `src/phase15_train.py`
+- `src/legacy/phase15_train.py`

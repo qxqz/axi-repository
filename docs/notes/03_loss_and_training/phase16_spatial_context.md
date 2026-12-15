@@ -9,4 +9,4 @@ GT bbox에서 24차원 공간 관계 feature(A/B 위치, IoU, L2 거리 등) 추
 ## 관련 파일
 - `src/data/spatial_features.py`
 - `src/models/slowfast_classifier.py`
-- `src/phase16_train.py`
+- `src/legacy/phase16_train.py`

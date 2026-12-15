@@ -8,4 +8,4 @@ MCG-NJU/videomae-base (ViT-B, Kinetics-400 self-supervised pretrain, 768차원)�
 
 ## 관련 파일
 - `src/models/videomae_classifier.py`
-- `src/phase17_train.py`
+- `src/legacy/phase17_train.py`

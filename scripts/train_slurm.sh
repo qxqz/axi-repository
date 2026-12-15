@@ -24,13 +24,20 @@ REPO_ROOT=/data/cyclamen/repos/202609
 cd "${REPO_ROOT}/working_dir"
 
 mkdir -p "${REPO_ROOT}/logs"
-mkdir -p "${REPO_ROOT}/outputs/checkpoints/final"
-mkdir -p "${REPO_ROOT}/outputs/final"
+mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase14"
+mkdir -p "${REPO_ROOT}/outputs/checkpoints/phase20"
 
-# 학습 실행
-python -u src/train.py --config configs/phase20_slowfast_fair.yaml
+# Stage 1: backbone + 계층 헤드 전체 학습
+python -u src/train.py --config configs/phase14_slowfast.yaml
 
 EXIT_CODE=$?
+
+if [ ${EXIT_CODE} -eq 0 ]; then
+    echo "Stage 1 완료, Stage 2 시작"
+    # Stage 2: head_neg 직접 분류 학습 (backbone freeze)
+    python -u src/train.py --config configs/phase20_head_neg.yaml
+    EXIT_CODE=$?
+fi
 
 if [ ${EXIT_CODE} -eq 0 ]; then
     echo "학습 완료"

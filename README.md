@@ -5,8 +5,21 @@
 ## 프로젝트 개요
 
 - **데이터**: AI-Hub 교통사고 영상 데이터셋 (21,845건 Training / 2,207건 Validation)
-- **접근법**: 계층적 분류(사고유형 → 과실비율 매핑) + 회귀 보정
-- **최종 모델**: SlowFast 비디오 백본 + 계층적 분류 헤드 (Phase 20 fair split 기준 MAE=18.95)
+  - 차대차 사고만 필터링 시 약 17,645건 Training
+- **접근법**: 계층적 분류(사고유형 → 과실비율 매핑) + 직접 분류 헤드
+- **최종 모델**: SlowFast 비디오 백본 + 계층적 분류 헤드 + head_neg 14-class 직접 분류
+  - Phase 14 backbone (group_id split, MAE=19.82) 고정 → head_neg만 학습 → MAE=18.95
+
+## 핵심 발견: Split 누수와 보정
+
+Phase 20에서 feature_id 기준 split을 사용하면 같은 사고유형이 train/val에 모두 등장하여
+MAE=7.33이라는 과적합된 수치가 나왔다. 이를 group_id 기준으로 교체하면 MAE=18.95로
+떨어지며, 이것이 실제 성능이다. Phase 14의 group_id split(MAE=19.82)이 공정한 baseline.
+
+| Split 기준 | feat_acc | MAE | 비고 |
+|-----------|----------|-----|------|
+| feature_id (누수) | 0.877 | 7.33 | 같은 feature가 train/val에 공존 |
+| group_id (공정) | 0.707 | 18.95 | 그룹 단위 완전 분리 |
 
 ## 프로젝트 구조
 
@@ -14,9 +27,11 @@
 src/
 ├── data/              # 데이터 로더 (VideoHierarchicalDataset)
 ├── models/            # 모델 정의 (SlowFast, FocalLoss 등)
+├── training/          # 통합 학습 유틸리티
 ├── rag/               # RAG 유사사례 검색
 ├── ui/                # Gradio 데모 UI
 ├── utils/             # 유틸리티
+├── legacy/            # Phase 10~17 개별 학습 스크립트 (실험 이력)
 ├── train.py           # 통합 학습 스크립트 (config 기반)
 └── evaluate.py        # 테스트셋 평가 스크립트
 configs/               # YAML 설정 파일
@@ -38,10 +53,24 @@ pip install -r requirements.txt
 
 ## 사용법
 
-### 학습
+### Stage 1: Backbone 학습 (전체 모델)
 
 ```bash
-python src/train.py --config configs/phase20_slowfast_fair.yaml
+python src/train.py --config configs/phase14_slowfast.yaml
+```
+
+### Stage 2: head_neg 직접 분류 학습 (backbone freeze)
+
+```bash
+python src/train.py --config configs/phase20_head_neg.yaml
+```
+
+### 평가 (공식 Validation = test set)
+
+```bash
+python src/evaluate.py \
+    --config configs/phase14_slowfast.yaml \
+    --checkpoint outputs/checkpoints/phase20/best_mae.pt
 ```
 
 Slurm 클러스터 환경:
@@ -49,26 +78,17 @@ Slurm 클러스터 환경:
 sbatch scripts/train_slurm.sh
 ```
 
-### 평가
-
-```bash
-python src/evaluate.py \
-    --config configs/phase20_slowfast_fair.yaml \
-    --checkpoint outputs/best_model.pt
-```
-
 ## 실험 히스토리
 
 37단계의 체계적 실험을 통해 모델을 개선. 주요 마일스톤:
 
-| Phase | 접근법 | MAE |
-|-------|--------|-----|
-| 1-5 | 규칙 기반 (CV feature scoring) | - |
-| 6-9 | EfficientNet → SlowFast 백본 | - |
-| 14 | SlowFast + Oracle 상한선 확인 | 19.82* |
-| 20 | Fair split 적용 (누수 제거) | **18.95** |
-| 33-37 | VLM 텍스트 기반 파이프라인 | 26~27 |
-
-\* Phase 14는 train/val split에 누수가 있었음. Phase 20에서 fair split 적용 후 보정.
+| Phase | 접근법 | MAE | 비고 |
+|-------|--------|-----|------|
+| 1-5 | 규칙 기반 (CV feature scoring) | - | |
+| 6-9 | EfficientNet → SlowFast 백본 | - | |
+| 14 | SlowFast + Oracle GT conditioning | **19.82** | group_id split, 공정 baseline |
+| 20 | head_neg 14-class 직접 분류 | **18.95** | Phase 14 backbone freeze + head_neg |
+| 20 | (feature_id split — 누수) | 7.33 | split 누수 발견 후 폐기 |
+| 33-37 | VLM 텍스트 기반 파이프라인 | 26~27 | InternVL3/Qwen2.5-VL |
 
 자세한 실험 기록: [`docs/notes/`](docs/notes/)

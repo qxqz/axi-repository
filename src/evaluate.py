@@ -5,8 +5,8 @@
 
 사용법:
     python src/evaluate.py \
-        --config configs/phase20_slowfast_fair.yaml \
-        --checkpoint outputs/checkpoints/final/best_mae.pt
+        --config configs/phase14_slowfast.yaml \
+        --checkpoint outputs/checkpoints/phase20/best_mae.pt
 """
 
 import argparse
