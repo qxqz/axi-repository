@@ -89,6 +89,26 @@ sbatch scripts/train_slurm.sh
 | 14 | SlowFast + Oracle GT conditioning | **19.82** | group_id split, 공정 baseline |
 | 20 | head_neg 14-class 직접 분류 | **18.95** | Phase 14 backbone freeze + head_neg |
 | 20 | (feature_id split — 누수) | 7.33 | split 누수 발견 후 폐기 |
+| 26 | RAG KB Oracle (GT 쿼리) | **17.07** | KB Leave-One-Out, GT 메타데이터 전제 |
+| 27-28 | RAG E2E (비전 모델 쿼리) | 28.30 | 쿼리 보강 후 최선, Phase 14 미달 |
 | 33-37 | VLM 텍스트 기반 파이프라인 | 26~27 | InternVL3/Qwen2.5-VL |
+
+## 핵심 발견: RAG는 정답을 알 때만 작동한다
+
+434개 사고유형을 KB로 구축하고 BM25+FAISS 하이브리드 검색을 적용하면,
+GT 메타데이터(oracle) 쿼리에서 MAE=17.07로 프로젝트 최고 성능을 기록했다.
+그러나 비전 모델 예측을 쿼리로 대체하면 성능이 급락한다.
+
+| 조건 | MAE | 비고 |
+|------|-----|------|
+| RAG Oracle (GT 쿼리) | **17.07** | KB Leave-One-Out, 프로젝트 최고 |
+| RAG E2E baseline (비전 쿼리) | 40.25 | CLIP+SlowFast 예측 → 쿼리 오염 |
+| RAG E2E + 쿼리 보강 | 28.30 | Top-K 가중평균 + 키워드 enrichment |
+| RAG E2E + full_gt | 27.33 | GT로도 oracle과 10pt 격차 |
+| Phase 14 SlowFast (단독) | 19.82 | RAG 없이 단독으로 더 나은 성능 |
+
+Oracle과 E2E 사이의 23pt 격차는 비전 모델의 부정확한 예측이 쿼리를 오염시키기 때문이다.
+쿼리 보강(28.30)으로 12pt를 줄였지만, Phase 14 단독(19.82)보다 여전히 나빠
+RAG 접근의 근본적 한계를 확인했다.
 
 자세한 실험 기록: [`docs/notes/`](docs/notes/)
