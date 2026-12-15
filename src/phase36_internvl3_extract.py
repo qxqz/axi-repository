@@ -4,7 +4,7 @@ Phase 33(Qwen2.5-VL-7B) 대비 비전 품질 개선을 위해 InternVL3-8B로 �
 InternViT-300M 고품질 비전 인코더 + transformers 네이티브 지원.
 
 사용법:
-    python phase36_llava_ov2_extract.py \
+    python phase36_internvl3_extract.py \
         --config configs/base.yaml \
         --split Training \
         --output-dir /local_datasets/cyclamen/202609/phase36 \

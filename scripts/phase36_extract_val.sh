@@ -41,7 +41,7 @@ if [ ! -f "${LOCAL_ROOT}/phase36/descriptions_validation.jsonl" ] && \
 fi
 
 # Validation 셋 전체 추출 (resume 모드)
-python -u src/phase36_llava_ov2_extract.py \
+python -u src/phase36_internvl3_extract.py \
     --config configs/base.yaml \
     --split Validation \
     --output-dir "${LOCAL_ROOT}/phase36" \

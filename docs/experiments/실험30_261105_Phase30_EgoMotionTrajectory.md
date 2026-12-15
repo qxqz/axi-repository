@@ -21,19 +21,45 @@
 
 ## 3. Job 기록
 
-### Job ??? — 전처리 (2026-11-05)
+### Job 153246 — 전처리 (2026-11-05)
 - **스크립트**: `scripts/phase30_preprocess.sh`
 - **노드**: moana-u3
 - **작업**: Training + Validation ego trajectory 추출 (stride=3)
-- **로그**: `logs/???-phase30-preprocess.out`
-- **상태**: 대기
+- **로그**: `logs/153246-phase30-preprocess.out`
+- **상태**: 실행 중
+- **예상 소요**: Training ~16K × 영상 로드+ORB → 수 시간
 
-### Job ??? — 학습 (2026-11-05)
+### Job 153412 — 전처리 재실행 (2026-11-07, mapping 수정 후)
+- **스크립트**: `scripts/phase30_preprocess.sh`
+- **결과**: Training 12,473건 (340.5분), Validation 1,555건 (4.7분) — 정상 완료
+- **캐시**: `/local_datasets/cyclamen/202609/ego_traj_cache_{Training,Validation}.{npy,json}`
+
+### Job 153538 — 학습 (2026-11-07)
 - **스크립트**: `scripts/phase30_train_slurm.sh`
 - **노드**: moana-u3
-- **작업**: Phase 14 warm-start + ego-compensated trajectory encoder 학습 (60 epoch)
-- **로그**: `logs/???-phase30-train.out`
-- **상태**: 전처리 완료 후 제출
+- **작업**: ego-compensated trajectory encoder scratch 학습 (60 epoch)
+
+### Job 153623 (scratch 학습, 1차)
+- **제출**: 2026-11-08
+- **로그**: `logs/153623-phase30-train.out`
+- **상태**: TIMEOUT (24h, epoch 25/60까지 진행)
+- **Best MAE**: 21.79 (아직 하락 추세)
+
+### Job 210839 (resume 학습, 2차)
+- **제출**: 2026-11-09
+- **로그**: `logs/210839-phase30-train.out`
+- **상태**: TIMEOUT (epoch 47/60까지 진행)
+- **변경점**: `best_mae.pt`에서 full resume (model + optimizer + scheduler), epoch 26부터 재개
+- **Best MAE**: 21.12 (epoch 42)
+- epoch 31~46에서 MAE 21~23 진동, plateau 패턴
+
+### Job 218631 (resume 학습, 3차)
+- **제출**: 2026-11-10
+- **로그**: `logs/218631-phase30-train.out`
+- **상태**: 실행 중
+- **변경점**: best_mae.pt(MAE=21.12)에서 resume, epoch 47~60
+- **스크립트**: `scripts/phase30_train_slurm.sh`
+- **예상 완료**: ~13.5시간
 
 ## 4. 실험 결과 및 성능 (Results)
 
@@ -41,8 +67,8 @@
 |------|-----|------|
 | Phase 14 (baseline) | 19.82 | SlowFast only |
 | Phase 25 (raw traj) | 19.84 | raw bbox trajectory — 효과 없음 |
-| **Phase 30** | — | ego-compensated trajectory |
+| **Phase 30 (중간)** | 21.12 | ego-compensated trajectory (epoch 42 best) |
 
 ## 5. 결론 및 향후 계획 (Next Step)
-- Phase 30 MAE < 19.82 → ego motion 보정 유효 → Phase 32 (backbone + ego motion)로 확장
+- Job 218631 완료 후 최종 MAE 확정
 - Phase 30 MAE ≥ 19.82 → trajectory 자체 한계 → Phase 31 backbone 교체로 직행

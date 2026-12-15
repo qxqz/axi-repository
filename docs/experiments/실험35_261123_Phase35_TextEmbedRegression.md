@@ -24,14 +24,27 @@
 ### Job 제출 기록
 | Job ID | 제출 시각 | 스크립트 | 변경 사항 | 로그 |
 |--------|----------|---------|----------|------|
-| (대기) | - | `scripts/phase35_train_text.sh` | 초기 실행 | - |
+| 223762 | 2026-11-24 | `scripts/phase35_train_text.sh` | 초기 실행 (Training 17,635 + Val 2,205) | `logs/223762-phase35-text-regr.out` |
+
+## Phase 35a 결과 (MLP 회귀)
+- **Best Val MAE: 26.89** (epoch 16, early stop epoch 36)
+- Train MAE 22.70 vs Val MAE 26.89 → 과적합, MLP 한계
+- Phase 14 SlowFast(19.82) 대비 나쁨
+
+---
+
+## Phase 35b: RAG 유사 사례 검색 (TrafficRAG 방식)
+
+### 개요
+- MLP 회귀 대신 FAISS dense retrieval → top-K 가중평균
+- 3개 임베딩 모델 × 2 텍스트 모드 × 9 K값 × 3 가중방식 = 162 조합 sweep
+
+### Job 제출 기록
+| Job ID | 제출 시각 | 스크립트 | 변경 사항 | 로그 |
+|--------|----------|---------|----------|------|
+| 223766 | 2026-11-24 | `scripts/phase35b_rag.sh` | 초기 실행 (MiniLM+BGE-M3+E5-Large) | `logs/223766-phase35b-rag.out` |
 
 ## 4. 결론 및 향후 계획 (Next Step)
-- **가설 검증 결과**: 대기
-- **다음 작업**:
-  - Phase 35a 결과 확인 후 하이퍼파라미터 튜닝
-  - **TODO: Phase 35b — RAG 기반 유사 사례 검색 (TrafficRAG 방식)**
-    - Training 셋 임베딩을 FAISS vector store에 저장
-    - Validation 샘플 → top-K 유사 사례 검색 → 과실비율 가중평균
-    - TrafficRAG 논문 MAE 5.48 목표
-    - 구현 필요: `src/phase35b_rag_retrieval.py`
+- **Phase 35a**: MAE 26.89 — MLP 회귀 한계 확인
+- **Phase 35b**: RAG 검색 결과 대기 중
+- 다음: 결과에 따라 임베딩 모델/K 최적 조합 확정, 필요시 reranker 추가

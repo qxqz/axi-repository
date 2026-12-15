@@ -29,8 +29,11 @@
 ## 3. 실험 결과 및 성능 (Results)
 
 ### Phase 32a (VideoMAE-Large)
-- **Job ID**: (제출 후 기록)
-- **로그**: `logs/<JOB_ID>-phase32a-vmae-large.out`
+- **Job ID**: 220025 (220024는 경로 오류로 실패)
+- **제출 시각**: 2026-11-15
+- **스크립트**: `scripts/phase32a_videomae_large_slurm.sh`
+- **노드**: moana-u3, GPU 1개, 24h
+- **로그**: `logs/220024-phase32a-vmae-large.out`
 - **결과**: (학습 완료 후 기록)
 
 ### Phase 32b (X-CLIP-Base)

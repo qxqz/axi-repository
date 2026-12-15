@@ -13,14 +13,18 @@
 ## 3. 실험 결과 및 성능 (Results)
 
 ### Phase 37a: MLP 회귀
-- **Job ID**: (제출 대기)
-- **로그**: `logs/<JOB_ID>-phase37a-mlp.out`
-- **결과**: 대기 중
+- **Job ID**: 228233
+- **제출 시각**: 2026-12-12
+- **노드**: moana-u3
+- **로그**: `logs/228233-phase37a-mlp.out`
+- **결과**: 실행 중
 
 ### Phase 37b: RAG 검색
-- **Job ID**: (제출 대기)
-- **로그**: `logs/<JOB_ID>-phase37b-rag.out`
-- **결과**: 대기 중
+- **Job ID**: 228234
+- **제출 시각**: 2026-12-12
+- **노드**: moana-u3
+- **로그**: `logs/228234-phase37b-rag.out`
+- **결과**: 실행 중
 
 ### 비교 기준선
 | 방식 | Phase 35 (Qwen2.5-VL) | Phase 37 (InternVL3) |

@@ -1,0 +1,46 @@
+# Phase 20 fair split 재현 config
+# SlowFast 계층적 분류 — MAE=18.95 기준
+
+seed: 42
+
+dataset:
+  root: /data/cyclamen/repos/blackbox-analysis/data/095.교통사고_영상_데이터/01.데이터
+  split: Training
+
+config_refs:
+  mapping: configs/mapping.json
+  hierarchy: configs/hierarchy.json
+
+# 사고 객체 필터 (0=차대차)
+object_id: 0
+
+model:
+  t_slow: 8
+  t_fast: 32
+  slow_size: 224
+  fast_size: 96
+  group_embed_dim: 32
+  feature_embed_dim: 64
+  dropout: 0.3
+
+training:
+  epochs: 40
+  batch_size: 2
+  grad_accum_steps: 4
+  lr_head: 3e-4
+  lr_backbone: 1e-5
+  weight_decay: 1e-4
+  backbone_warmup_epochs: 3
+  val_ratio: 0.2
+  split_key: group_id      # fair split 기준 (Phase 14의 누수 제거)
+  num_workers: 2
+  patience: 10
+  focal_gamma: 2.0
+  focal_alpha_cap: 100
+
+# warm-start checkpoint (옵션)
+# resume_checkpoint: /data/cyclamen/repos/202609/outputs/checkpoints/phase10_2_car/phase10_2_best.pt
+
+output:
+  checkpoint_dir: /data/cyclamen/repos/202609/outputs/checkpoints/final
+  result_dir: /data/cyclamen/repos/202609/outputs/final

@@ -35,7 +35,7 @@ export HF_HOME="${LOCAL_ROOT}/hf_cache"
 mkdir -p "${HF_HOME}"
 
 # 소규모 테스트 (5샘플)
-python -u src/phase36_llava_ov2_extract.py \
+python -u src/phase36_internvl3_extract.py \
     --config configs/base.yaml \
     --split Training \
     --output-dir "${LOCAL_ROOT}/phase36" \
