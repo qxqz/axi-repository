@@ -7,5 +7,5 @@ AIHUB 사고 데이터에서 사고 설명(description)을 생성할 때 단일 
 Temperature Sampling(T=0.7~1.2)으로 동일 입력에서 다양한 description을 생성하는 파이프라인 구축. Qwen2.5-0.5B 모델 사용.
 
 ## 관련 파일
-- `src/phase1_temperature_sampling.py`
-- `scripts/phase1_sampling_slurm.sh`
+- `src/phase1_generate_descriptions.py`
+- `scripts/phase1_slurm.sh`

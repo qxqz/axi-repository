@@ -28,6 +28,12 @@ logs/
 *.pth
 *.ckpt
 
+# Claude Code
+.claude/
+
+# Session
+SESSION_SUMMARY.md
+
 # OS
 .DS_Store
 Thumbs.db

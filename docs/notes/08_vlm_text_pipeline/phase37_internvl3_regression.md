@@ -9,5 +9,5 @@ Phase 35와 동일한 MLP/RAG 코드에 InternVL3 추출 텍스트를 입력. Jo
 ## 관련 파일
 - `src/phase35_train_text.py` (재활용)
 - `src/phase35b_rag_retrieval.py` (재활용)
-- `scripts/phase37a_mlp_slurm.sh`
-- `scripts/phase37b_rag_slurm.sh`
+- `scripts/phase37a_mlp.sh`
+- `scripts/phase37b_rag.sh`

@@ -7,4 +7,4 @@
 GT bbox 궤적 기반으로 교차로 진입 순서를 판단하는 휴리스틱 구현. 정확도가 낮아 단독 사용은 불가하지만, feature 중 하나로 활용.
 
 ## 관련 파일
-- `src/models/entry_order_detector.py`
+- `src/models/priority_detector.py`
